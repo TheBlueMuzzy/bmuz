@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 4 (P0 0 · P1 2 · P2 1 · P3 1)
+Open: 5 (P0 0 · P1 2 · P2 2 · P3 1)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -27,5 +27,12 @@ Any folder named test or tests counts as a test folder
 Steps: 1. A game with a data folder named test, e.g. content/test/level.json 2. A Develop step whose guard allows writing tests only (the builder may not change locked tests; the F237 test writer may write tests only) · Expected: Only real test files (tests/… at the project root, or *.test.* files) count as tests · Actual: engine.js isTestFile treats anything under any test/, tests/ or __tests__/ folder at any depth as a test, so a test-only step can write ordinary code or data there · How often: every time such a folder exists (rare in Muzzy games so far)
 Evidence: found 2026-12-01 by the F237 — Tests written before the build reviewer (engine.js ~2466); older than F237
 <!-- /bmuz bug:b004 -->
+
+### B005 · P2 · open · found 2026-12-01
+<!-- bmuz bug:b005 · d804b9f9 -->
+A Develop step can write outside the project unchecked
+Steps: 1. A Develop build (or the F237 test writer) step with a write guard (what it may change) 2. The helper writes a file by an absolute path outside the project · Expected: The guard checks every write, and refuses one outside the project · Actual: register.tsx (~2648) skips the whole write guard when projectPath returns null, so a write outside the project is never checked · How often: every time a step writes by an absolute path outside the project
+Evidence: found 2026-12-01 by the F237 — Tests written before the build reviewer; older than F237
+<!-- /bmuz bug:b005 -->
 
 ## Fixed (newest first)
