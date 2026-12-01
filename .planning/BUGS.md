@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 2 (P0 0 · P1 1 · P2 1 · P3 0)
+Open: 3 (P0 0 · P1 2 · P2 1 · P3 0)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -13,5 +13,12 @@ Steps: 1. Define, step scope: record two decisions in passing with mcp__bmuz__de
 Plain-text question check flags a quoted "Later" item
 Steps: 1. Finish Define: the engine has the Concept Lock text from last-shown.md shown word for word 2. That text lists 'Look & Sound: What should it sound like?' under 'Later, not needed for the slice' 3. Design welcome step: step_done is accepted · Expected: Items under 'Later' are never asked (F235); quoting the engine's own lock page isn't asking a question · Actual: The engine says the last message asked 'What should it sound like?' in plain text and wants it asked again in a box, which contradicts the Later list · How often: every time
 <!-- /bmuz bug:b002 -->
+
+### B003 · P1 · open · found 2026-12-01
+<!-- bmuz bug:b003 · dccf13d4 -->
+Develop proof refuses every vitest test by name
+Steps: 1. A game whose test command is vitest (every web game: React + Vite) 2. Develop: a feature built with tests named in the build result 3. sprint.mjs prove runs the named tests · Expected: The named tests that passed count as run, and the proof goes through · Actual: bugs.mjs passedTests (line 420) only reads test names from node --test output; for vitest/jest it returns "test 1" … "test n", so sprint.mjs:422 never matches a real name and says the test "didn't run" — no feature in a vitest game can be proven · How often: every time, in any project whose tests are not node --test (the headless garden uses node --test, so the checks never saw it)
+Evidence: found 2026-12-01 by the F237 — Tests written before the build reviewer; main read bugs.mjs:405-425 and sprint.mjs:418-422
+<!-- /bmuz bug:b003 -->
 
 ## Fixed (newest first)
