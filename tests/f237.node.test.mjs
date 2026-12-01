@@ -57,6 +57,9 @@ const WROTE = { tests: [
   { rule: 'a hand is dealt', file: 'tests/F01-hand.test.mjs', name: 'F01 a new game starts with a dealt hand' },
 ], files: ['tests/F01-turn.test.mjs', 'tests/F01-hand.test.mjs'] }
 const wrote = (dir, r) => journal(dir, [{ ev: 'step.start', step: 'tests' }, { ev: 'flow.result', step: 'tests', result: r }])
+const setType = (dir, type) => { const rec = S.readRecord(dir); rec.features.find(x => x.id === 'F01').type = type; writeFileSync(join(dir, S.RECORD), JSON.stringify(rec, null, 2)) }
+// the files the tests step's own calls wrote, as the engine records them (.bmuz/own.json)
+const owned = (dir, files) => writeFileSync(join(dir, '.bmuz/own.json'), JSON.stringify({ steps: { tests: Object.fromEntries(files.map(f => [f, { after: E.textSha(read(dir, f)), keys: null, created: true }])) } }))
 
 test('F237 task 3: red — the test writer\'s tests run and fail (an assertion, or code not written yet); recorded, listed for the builder, locked', () => {
   const dir = building()
@@ -104,6 +107,10 @@ test('F237 task 3: not red — a test that passes before the build, a syntax err
 test('F237 task 3: a brief with nothing to test (look/feel only) skips the step and says so (tests.skipped)', () => {
   const dir = building()
   wrote(dir, { tests: [], none: 'only how the sprout looks when it grows' })
+  // (fix 4: the writer alone can't decide there is nothing to test — F01 is a 🧱 feature, it builds rules)
+  assert.throws(() => S.red(dir, NOW), /F01 is a 🧱 feature: it builds rules/)
+  // a ✨ feature (polish: how it looks and feels) may have none
+  setType(dir, '✨')
   const r = S.red(dir, NOW)
   assert.deepEqual(r.red, [])
   assert.deepEqual(r.journal, { ev: 'tests.skipped', why: 'only how the sprout looks when it grows' })
@@ -169,4 +176,53 @@ test('F237 task 3: feature.json — the tests step comes before the build: build
   assert.deepEqual(t.done.run.slice(-1), ['red'])
   assert.deepEqual(FEAT.steps.find(s => s.id === 'build').needs, ['tests'])
   assert.deepEqual(E.checkPipeline(FEAT), [])
+})
+
+// ---- the fix pass (a fresh review of F237) ----
+test('F237 fix 1: why red refused the tests reaches the test writer on its retry (.bmuz/develop/tests-tries.md, like the builder\'s tries.md); a new feature run starts it empty', () => {
+  const dir = building()
+  put(dir, 'tests/F01-hand.test.mjs', HEAD + "test('F01 a new game starts with a dealt hand', () => { assert.ok(true) })\n")
+  wrote(dir, { tests: [WROTE.tests[1]] })
+  assert.throws(() => S.red(dir, NOW), /passes before anything is built/)
+  assert.match(read(dir, S.TESTS_TRIES), /^Try 1 failed the engine's check: "F01 a new game starts with a dealt hand" passes before anything is built/)
+  assert.throws(() => S.red(dir, NOW))
+  assert.match(read(dir, S.TESTS_TRIES), /\nTry 2 failed the engine's check: /)
+  S.featureStart(dir, script, NOW)
+  assert.equal(read(dir, S.TESTS_TRIES), '')
+})
+
+test('F237 fix 2: every file the tests step wrote is locked — a helper its test imports too — and a build that changed one is refused', () => {
+  const dir = building()
+  put(dir, 'tests/helpers/F01-deal.mjs', 'export const dealt = g => g.players[0].hand.length\n')
+  put(dir, 'tests/F01-hand.test.mjs', HEAD + "import { newGame } from '../src/garden.js'\nimport { dealt } from './helpers/F01-deal.mjs'\ntest('F01 a new game starts with a dealt hand', () => { assert.ok(dealt(newGame()) > 0) })\n")
+  owned(dir, ['tests/F01-hand.test.mjs', 'tests/helpers/F01-deal.mjs'])
+  wrote(dir, { tests: [WROTE.tests[1]] })
+  S.red(dir, NOW)
+  assert.deepEqual(Object.keys(S.readRecord(dir).features.find(x => x.id === 'F01').locked).sort(), ['tests/F01-hand.test.mjs', 'tests/helpers/F01-deal.mjs'])
+  assert.match(read(dir, S.LOCKED), /tests\/helpers\/F01-deal\.mjs/)
+  // the builder "passes" the locked test by changing its helper: refused
+  put(dir, 'tests/helpers/F01-deal.mjs', 'export const dealt = () => 1\n')
+  journal(dir, [{ ev: 'flow.result', step: 'tests', result: { tests: [WROTE.tests[1]] } }, { ev: 'flow.result', step: 'build', result: { tests: [], changed: ['x'] } }])
+  assert.throws(() => S.prove(dir, script, NOW), /changed tests\/helpers\/F01-deal\.mjs.*locked/)
+})
+
+test('F237 fix 3: a file that can\'t load yet (code not written) is red only for the names it really holds — a claimed name not in the file is refused', () => {
+  const dir = building()
+  put(dir, 'tests/F01-turn.test.mjs', T_MISSING)
+  wrote(dir, { tests: [WROTE.tests[0], { rule: 'x', file: 'tests/F01-turn.test.mjs', name: 'F01 a name that is nowhere in the file' }] })
+  assert.throws(() => S.red(dir, NOW), /"F01 a name that is nowhere in the file" isn't in tests\/F01-turn\.test\.mjs/)
+  wrote(dir, { tests: [WROTE.tests[0]] })
+  assert.equal(S.red(dir, NOW).red.length, 1)
+})
+
+test('F237 fix 5: a step the run already went past (a finished step needs it) — a feature built before F237 reaching the new tests step — is found, so the engine skips it', () => {
+  const FEAT = JSON.parse(readFileSync(join(plugin, 'pipelines', 'feature.json'), 'utf8'))
+  const tests = FEAT.steps.find(s => s.id === 'tests')
+  assert.deepEqual(E.passedBy(FEAT, { finished: ['start', 'build', 'review'] }, tests), ['build'])
+  assert.deepEqual(E.passedBy(FEAT, { finished: ['start'] }, tests), [])
+  assert.deepEqual(E.passedBy(FEAT, { finished: ['start', 'tests', 'build'] }, FEAT.steps.find(s => s.id === 'review')), [])
+})
+
+test('F237 fix 6: a done-check\'s journal line can\'t set the engine\'s own time or session', () => {
+  assert.deepEqual(E.journalFrom({ id: 'tests' }, '{"journal": {"ev": "tests.red", "t": 1, "session": "fake", "tests": []}}'), [{ ev: 'tests.red', step: 'tests', tests: [] }])
 })

@@ -54,6 +54,8 @@ export const CHANGED_TESTS = `${DEV}/changed-tests.md`
 export const WEAKENED = `${DEV}/weakened.json`
 // (F237) the tests written before the build, as the builder and the reviewer read them: the spec, locked
 export const LOCKED = `${DEV}/locked-tests.md`
+// (F237 fix 1) why the red run refused the test writer's last try, for its next one
+export const TESTS_TRIES = `${DEV}/tests-tries.md`
 export const LOOKBACK = `${DEV}/lookback.json`
 // the lines a step shows (composed from the script here, so they are word for word)
 export const SAY = { plan: `${DEV}/say-plan.md`, progress: `${DEV}/say-progress.md`, stuck: `${DEV}/say-stuck.md`, ready: `${DEV}/say-ready.md`, lookback: `${DEV}/say-lookback.md` }
@@ -357,6 +359,7 @@ export function featureStart(dir, script = loadScript(), now = new Date()) {
   f.locked = {}
   f.red = []
   write(dir, LOCKED, '')
+  write(dir, TESTS_TRIES, '')
   saveRecord(dir, rec)
   writePlan(dir, ROADMAP, setStates(readIn(dir, ROADMAP) || '', { [f.id]: '🔨' }), `${f.id}: building — ${f.name}`)
   write(dir, BRIEF, briefMd(dir, rec, f))
@@ -429,14 +432,29 @@ function tapOf(all) {
 // passes before anything is built, a syntax error in the test itself, a named test that never ran. Then its files are
 // locked (their fingerprints in the record) and listed for the builder and the reviewer. Nothing to test: said why.
 // Returns { red, journal } — the journal line the engine writes (tests.red / tests.skipped).
+// (fix 1: a refusal is kept in tests-tries.md, so the writer's retry reads why, like the builder's tries.md)
 export function red(dir, now = new Date()) {
+  try {
+    return redRun(dir, now)
+  } catch (err) {
+    const had = (readIn(dir, TESTS_TRIES) || '').split('\n').filter(Boolean)
+    write(dir, TESTS_TRIES, [...had, `Try ${had.length + 1} failed the engine's check: ${err.message}`].join('\n') + '\n')
+    throw err
+  }
+}
+function redRun(dir, now) {
   const rec = recordOf(dir)
   const f = featureOf(dir, rec)
+  // (fix 5: a feature run started before F237 has no lock of its own: nothing was written before its build)
+  if (f.locked === undefined) return { red: [], journal: { ev: 'tests.skipped', why: 'built before F237: its run started before tests were written first' } }
   const got = testsResult(dir) || {}
   const tests = listOf(got.tests).filter(t => t && clean(t.file) && clean(t.name)).map(t => ({ rule: clean(t.rule), file: clean(t.file), name: clean(t.name) }))
   if (!tests.length) {
     const none = clean(got.none)
     if (!none) throw new Error('the test writer handed back no tests, and no "none" (why the brief has no rule a test can check): write a failing test for each rule, or say why there is none')
+    // (fix 4: the writer alone never decides there is nothing to test: only a ✨ feature — polish, how it looks and
+    // feels — may have none; 🧱 🎮 🔧 🐞 features build rules, and each gets a failing test)
+    if (f.type !== '✨') throw new Error(`${f.id} is a ${f.type} feature: it builds rules, so it can't skip its tests ("none" is only for a ✨ feature, how something looks or feels). Write a failing test for each rule in the brief`)
     f.locked = {}
     f.red = []
     saveRecord(dir, rec)
@@ -464,12 +482,17 @@ export function red(dir, now = new Date()) {
       if (node ? hit(tap.ok) : r.exitCode === 0) throw new Error(`"${t.name}" passes before anything is built, so it checks nothing new: make it check what the rule (${t.rule || 'its rule'}) asks for (${r.cmd})`)
       const failedAs = node ? hit(Object.keys(tap.failed)) : null
       if (failedAs !== undefined && failedAs !== null) { found.push({ ...t, why: `it failed: ${tap.failed[failedAs] || 'the test failed'}` }); continue }
-      if (missing && nothingRan) { found.push({ ...t, why: `the code it needs isn't written yet: ${missing}` }); continue }
+      // (fix 3: nothing ran, so only the file's own text says the test is there)
+      if (missing && nothingRan && (readIn(dir, file) || '').includes(t.name)) { found.push({ ...t, why: `the code it needs isn't written yet: ${missing}` }); continue }
+      if (missing && nothingRan) throw new Error(`"${t.name}" isn't in ${file}: give each test's exact name as the file names it`)
       if (!node && r.exitCode !== 0) { found.push({ ...t, why: 'its file fails' }); continue }
       throw new Error(`"${t.name}" didn't run in ${file}: the runner reported ${[...tap.ok, ...Object.keys(tap.failed)].map(p => `"${p}"`).join(', ') || 'no tests'} (${r.out.slice(-300)})`)
     }
   }
-  f.locked = Object.fromEntries(files.map(x => [x, E.textSha(readIn(dir, x))]))
+  // (fix 2: every file the tests step's own calls wrote is locked — a helper or fixture its tests import too — as the
+  // engine recorded them in .bmuz/own.json)
+  const wroteToo = Object.keys(((readJson(dir, '.bmuz/own.json') || {}).steps || {}).tests || {}).filter(x => E.isSafePath(x) && readIn(dir, x) !== null && !files.includes(x)).sort()
+  f.locked = Object.fromEntries([...files, ...wroteToo].map(x => [x, E.textSha(readIn(dir, x))]))
   f.red = found
   saveRecord(dir, rec)
   write(dir, LOCKED, [
@@ -477,6 +500,7 @@ export function red(dir, now = new Date()) {
     'A helper who saw only the brief and the rulebook wrote these, and the engine ran them: each one failed. Build the feature so they pass. Never change these files: the engine refuses a build that does. Add tests of your own in new files.',
     '',
     ...found.map(t => `- ${t.file} — "${t.name}" (${t.rule || 'its rule'}) — before the build: ${t.why.length > 200 ? t.why.slice(0, 200) + '…' : t.why}`),
+    ...wroteToo.map(x => `- ${x} — written with them (locked too)`),
   ].join('\n') + '\n')
   return { red: found, journal: { ev: 'tests.red', tests: found.map(t => ({ name: t.name, file: t.file, why: t.why.slice(0, 200) })) } }
 }

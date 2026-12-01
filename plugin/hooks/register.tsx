@@ -732,6 +732,21 @@ async function recordOwn($: any, stepId: string, file: string, before: string | 
   own.steps[stepId] = mine
   await writeOwn($, own)
 }
+// (F237 fix 1) The files a step's own calls made (not there before it), still as it left them: deleted, and the step's
+// own record cleared, so its next try starts from none of them. Returns the files taken away.
+async function dropOwnNew($: any, step: any) {
+  const own = await readOwn($)
+  const mine = own.steps?.[step.id] || {}
+  const gone: string[] = []
+  for (const [f, e] of Object.entries(mine) as [string, any][]) {
+    if (!E.isSafePath(f) || !e || !e.created) continue
+    if (!E.ownRollback(e, null, await readText($, `${ctx.dir}/${f}`)).remove) continue
+    await $.process.run(['node', `${ctx.root}/scripts/rm.mjs`, `${ctx.dir}/${f}`])
+    gone.push(f)
+  }
+  if (own.steps && own.steps[step.id]) { delete own.steps[step.id]; await writeOwn($, own) }
+  return gone
+}
 async function writeOwn($: any, own: any) {
   await $.fs.write(`${ctx.dir}/.bmuz/own.json`, JSON.stringify(own, null, 2))
   if (flowWatch) flowWatch.files['own.json'] = JSON.stringify(own, null, 2)
@@ -850,11 +865,16 @@ async function settle($: any, step: any, verdict: any, result: any) {
   const out = E.onFail(ctx.state, step, verdict.why)
   ctx.state = out.state
   if (out.action === 'retry') {
-    await journal($, { ev: 'retry', step: step.id, attempt: out.attempt, why: verdict.why })
+    // (F237 fix 1: a "tests"-protected step's helper writes new test files only and may never change one, so a retry
+    // could fix nothing while its last try's files stay: they are taken away first — the ones it made, unchanged since)
+    const dropped = step.kind === 'flow' && step.protect === 'tests' ? await dropOwnNew($, step) : []
+    await journal($, { ev: 'retry', step: step.id, attempt: out.attempt, why: verdict.why, ...(dropped.length ? { dropped } : {}) })
     await save($)
     return 'retry'
   }
-  const undone = await rollback($, step)
+  // (F237 fix 1: a "tests"-protected step has no "writes" to check back to: its own new files go, so a later rebuild's
+  // test writer starts clean)
+  const undone = [...(await rollback($, step)), ...(step.kind === 'flow' && step.protect === 'tests' ? await dropOwnNew($, step) : [])]
   await journal($, { ev: 'blocked', step: step.id, why: verdict.why, rolledBack: undone })
   await save($)
   $.ui.toast(`BMUZ: step ${step.id} is BLOCKED${E.retriesOf(step) ? ` after ${E.retriesOf(step)} retries` : ``}: ${verdict.why}`)
@@ -1257,6 +1277,16 @@ async function advance($: any, resume: boolean, opts: { timer?: boolean, go?: bo
     // F234 rule 3: a step a path's "when" turns off still runs, asking only the fields a later stage needs that nothing
     // else asks (neededMissing)
     // (review fix 4: the write step of a talk step that ran that way runs too, else its answer is never written)
+    // (F237 fix 5: a step the run already went past — added to the pipeline after a finished step that needs it — is
+    // skipped, journaled; a feature built before F237 never gets a test writer after its build)
+    const passed = isRestart ? [] : E.passedBy(ctx.pipeline, ctx.state, step)
+    if (passed.length) {
+      const empties = E.wrapEmpties(ctx.pipeline, ctx.state, [step.id])
+      ctx.state = E.applyWrap(ctx.state, [step.id], empties)
+      await journal($, { ev: 'step.skip', step: step.id, passed, why: `the run had already passed it (${passed.join(', ')} finished before this step was in the pipeline)`, empties })
+      await save($)
+      continue
+    }
     const offPath = !isRestart && !E.isWanted(step, vars()) && !E.ranOffPath(ctx.state, step)
     const only = offPath && step.kind === 'talk' && step.collects && !E.onBackSkips(step, ctx.state) ? await stillNeeded($, step) : null
     if (!isRestart && ((offPath && !only) || E.onBackSkips(step, ctx.state))) {

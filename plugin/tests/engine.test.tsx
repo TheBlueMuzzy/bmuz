@@ -2254,6 +2254,56 @@ test('F237 task 3: a passing done-check\'s last line {"journal": …} is written
   expect(js.find((j: any) => j.ev === 'step.done' && j.step === 'tests')).toBeTruthy()
 })
 
+test('F237 fix 1: before a "tests"-protected step\'s retry, the new files its helper wrote are taken away (they were refused, and it may not change them), so the next try starts clean', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
+  const w = world(on, base({}), (argv: string[]) => (argv.includes('red') ? { exitCode: 1, stdout: '✘ "F01 x" passes before anything is built' } : String(argv[1]).endsWith('ls.mjs') ? { exitCode: 0, stdout: '[]' } : { exitCode: 0, stdout: '{}' }))
+  const p = JSON.parse(w.files.PIPELINE)
+  p.steps[2] = { id: 'tests', kind: 'flow', needs: ['approve'], workflow: 'bmuz:hello-flow', agentTools: ['Read', 'Write'], protect: 'tests', retries: 1, done: { type: 'script-ok', run: ['node', 'sprint.mjs', 'red'] } }
+  for (const s of p.steps) s.needs = s.needs.map((n: string) => (n === 'plan' ? 'tests' : n))
+  w.files.PIPELINE = JSON.stringify(p)
+  w.files['/proj/.bmuz/state.json'] = state({ finished: ['name', 'approve'] })
+  w.files['/proj/tests/old.test.mjs'] = "test('old', () => {})"
+  await start($, false)
+  await $.prompt.submit({ text: 'bmuz go' } as any)
+  await turn($, 't1')
+  await $.tool.call({ tool: 'Workflow', name: 'bmuz:hello-flow', args: {}, tool_use_id: 'tu9' } as any)
+  // the test writer's helper writes its test, and a helper file beside it
+  expect(refused(await $.tool.call({ tool: 'Write', agentId: 'helper-1', file_path: '/proj/tests/F01-x.test.mjs', content: "test('F01 x', () => {})" } as any))).toBe(false)
+  expect(refused(await $.tool.call({ tool: 'Write', agentId: 'helper-1', file_path: '/proj/tests/helpers/board.mjs', content: 'export const b = 1' } as any))).toBe(false)
+  await $.prompt.submit({ text: `<task-notification>\n<task-id>wf</task-id>\n<tool-use-id>tu9</tool-use-id>\n<status>completed</status>\n<result>{"tests": []}</result>\n</task-notification>`, origin: { kind: 'task-notification' } } as any)
+  const retry = events(w).find((j: any) => j.ev === 'retry' && j.step === 'tests')
+  expect(retry).toBeTruthy()
+  expect([...retry.dropped].sort()).toEqual(['tests/F01-x.test.mjs', 'tests/helpers/board.mjs'])
+  expect(w.files['/proj/tests/F01-x.test.mjs']).toBeUndefined()
+  expect(w.files['/proj/tests/helpers/board.mjs']).toBeUndefined()
+  // (a test that was there before the step stays; the step's own record starts again)
+  expect(w.files['/proj/tests/old.test.mjs']).toBe("test('old', () => {})")
+  expect(JSON.parse(w.files['/proj/.bmuz/own.json']).steps.tests).toBeUndefined()
+  // its last try fails too: the step BLOCKS, and that try's files go as well (a later rebuild's writer starts clean)
+  await turn($, 't2')
+  await $.tool.call({ tool: 'Workflow', name: 'bmuz:hello-flow', args: {}, tool_use_id: 'tu10' } as any)
+  expect(refused(await $.tool.call({ tool: 'Write', agentId: 'helper-2', file_path: '/proj/tests/F01-x.test.mjs', content: "test('F01 x', () => { 1 })" } as any))).toBe(false)
+  await $.prompt.submit({ text: `<task-notification>\n<task-id>wf2</task-id>\n<tool-use-id>tu10</tool-use-id>\n<status>completed</status>\n<result>{"tests": []}</result>\n</task-notification>`, origin: { kind: 'task-notification' } } as any)
+  expect(events(w).find((j: any) => j.ev === 'blocked' && j.step === 'tests')?.rolledBack).toEqual(['tests/F01-x.test.mjs'])
+  expect(w.files['/proj/tests/F01-x.test.mjs']).toBeUndefined()
+})
+
+test('F237 fix 5: a step the run had already passed (a later step that needs it is finished: added to the pipeline afterwards) is skipped and journaled, never run after it', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
+  const w = world(on, base({ finished: ['name', 'approve', 'review'], results: { name: 'Moon Goat', verdict: 'ok' } }))
+  await start($, false)
+  await $.prompt.submit({ text: 'bmuz go' } as any)
+  await turn($, 't1')
+  const js = events(w)
+  expect(js.find((j: any) => j.ev === 'step.skip' && j.step === 'plan')).toMatchObject({ passed: ['review'] })
+  expect(w.runs.some((r: string[]) => r.includes('x.mjs'))).toBe(false)
+  expect(js.some((j: any) => j.ev === 'step.start' && j.step === 'plan')).toBe(false)
+})
+
 test('F216 review fix 2d: something that changes the engine\'s own files during a helper run (the journal, the state, .bmuz/develop/) is put back, and the try counts as failed', async ($, on) => {
   mock.clock(on, { now: 1000 })
   const prompts: string[] = []

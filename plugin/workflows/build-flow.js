@@ -28,6 +28,8 @@ const review = text(a.review) || '.bmuz/develop/review.md'
 const changed = text(a.changed) || '.bmuz/develop/changed-tests.md'
 // (F237) the tests written before the build, as the engine locked them
 const locked = text(a.locked) || '.bmuz/develop/locked-tests.md'
+// (F237 fix 1) why the engine's red run refused the test writer's last try
+const testsTries = text(a.testsTries) || '.bmuz/develop/tests-tries.md'
 
 const REPORT = {
   type: 'object',
@@ -76,6 +78,7 @@ if (a.mode === 'tests') {
     'You write the tests for one feature of a game before anyone builds it. The builder comes after you and never talks to you; its work does not exist yet.',
     'Rules:',
     `- Read ${brief} first (the feature: what the creative will see, when it is done, what it is not doing yet), then .planning/design/RULEBOOK.md (the rules: the single truth), .planning/TDD.md (how the game is built: where code lives) and content/ (the settings the game reads).`,
+    `- If ${testsTries} has anything in it, your earlier try failed the engine's check: read why first (the engine took that try's files away, so write them again, fixed).`,
     `- Read nothing else in .bmuz/ (not ${tries}, not the review): only the brief. You may read the existing code and tests only to learn their API (module paths, function names, how a test is set up) — never change them.`,
     '- Write a test for each rule this feature builds (node --test unless package.json says otherwise), named "<feature id> <the rule in a few words>". Each test checks the behaviour the rule asks for, so it fails now and passes once the feature is built. Importing code the feature will add (a module or a function not there yet) is fine: the TDD says where it goes. Tests check behaviour, not wording; take numbers a designer tunes from content/, never write them in.',
     '- Write new test files only (tests/<feature id>-<what>.test.mjs). Never change or delete an existing test, and never write anything but test files: the engine refuses it. There is no Bash and you do not run the tests: the engine runs them and checks that each one fails.',

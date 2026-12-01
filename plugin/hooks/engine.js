@@ -396,6 +396,14 @@ export function stepById(p, id) {
   return p.steps.find(s => s.id === id)
 }
 
+// The finished steps that need `step` while it isn't finished itself: the run went past it, so it was added to the
+// pipeline afterwards (F237 fix 5: a feature run saved before F237 has build finished and no tests step). [] = none.
+// The engine skips such a step, journaled, instead of running it after the steps that should have come after it.
+export function passedBy(p, state, step) {
+  if (!step || state.finished.includes(step.id)) return []
+  return p.steps.filter(s => state.finished.includes(s.id) && (s.needs || []).includes(step.id)).map(s => s.id)
+}
+
 // The first step not yet finished whose needs are all finished.
 export function nextStep(p, state) {
   for (const s of p.steps) {
@@ -1261,7 +1269,9 @@ export function journalFrom(step, stdout) {
   const j = parseJson(last)
   const e = j && j.journal && typeof j.journal === 'object' ? j.journal : null
   if (!e || typeof e.ev !== 'string' || !e.ev.startsWith(`${step.id}.`)) return []
-  return [{ ...e, ev: e.ev, step: step.id }]
+  // (fix 6: the time and the session are the engine's own, never a script's)
+  const { t, session, ...rest } = e
+  return [{ ...rest, ev: e.ev, step: step.id }]
 }
 
 // The command a "script-ok" done-check runs, holes filled (null = this check runs nothing).
