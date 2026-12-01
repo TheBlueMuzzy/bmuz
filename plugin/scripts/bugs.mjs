@@ -24,7 +24,7 @@
 //   (run in the project folder)
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as E from '../hooks/engine.js'
@@ -384,15 +384,20 @@ function current(dir) {
   return c
 }
 
+// Where vitest and jest write their JSON report of one test run (B003: their console output names no test the way node's
+// TAP does, so each test's name and result come from this report; runIn reads it back and clears it).
+export const TEST_REPORT = '.bmuz/test-report.json'
+
 // How one test file runs here: the project's test runner if package.json names one, else node's own.
 export function testCommand(dir, file) {
   if (!E.isSafePath(file) || !/^[\w@./-]+$/.test(file)) throw new Error(`"${file}" isn't a test file path inside the project (letters, digits, - _ . / only)`)
   if (!existsSync(join(dir, file))) throw new Error(`there is no test file ${file} in the project`)
   const pkg = readJsonIn(dir, 'package.json') || {}
   const t = String((pkg.scripts && pkg.scripts.test) || '')
-  // (--no-install: a runner that isn't there says so at once, never downloads; node's TAP names each test it ran)
-  if (/\bvitest\b/.test(t)) return ['npx', '--no-install', 'vitest', 'run', file]
-  if (/\bjest\b/.test(t)) return ['npx', '--no-install', 'jest', file]
+  // (--no-install: a runner that isn't there says so at once, never downloads; node's TAP names each test it ran;
+  // vitest keeps its usual console output and adds the JSON report; jest's --json moves its console output to stderr)
+  if (/\bvitest\b/.test(t)) return ['npx', '--no-install', 'vitest', 'run', file, '--reporter=default', '--reporter=json', `--outputFile.json=${TEST_REPORT}`]
+  if (/\bjest\b/.test(t)) return ['npx', '--no-install', 'jest', file, '--json', `--outputFile=${TEST_REPORT}`]
   return [process.execPath, '--test', '--test-reporter=tap', file]
 }
 
@@ -403,12 +408,18 @@ export const testLimitMs = (dir = null) => {
   return E.testTimeoutOf(dir ? readJsonIn(dir, 'bmuz.json') : null)
 }
 
+// The tests a vitest or jest JSON report gives with one status ("passed" / "failed"), by full name (describe + test).
+// (B003: a file that failed to load has no tests in the report, so it names none)
+const reportTests = (report, status) => (report.testResults || []).flatMap(f => f.assertionResults || [])
+  .filter(a => a.status === status).map(a => String(a.fullName || a.title || '').trim()).filter(Boolean)
+
 // The tests the runner itself reported as failing (review fix 4): node's TAP "not ok N - <name>" (a whole file failing to
-// load or throwing at the top is reported under the file's own name, which isn't a test), vitest's and jest's summary
-// counts ("No test files found" is none). A run that timed out or never started reports none.
+// load or throwing at the top is reported under the file's own name, which isn't a test); vitest's and jest's JSON report
+// (B003), else their summary counts ("No test files found" is none). A run that timed out or never started reports none.
 export function failedTests(argv, ran) {
   const all = String(ran.all ?? ran.out ?? '')
   if (ran.exitCode === -1 || ran.timedOut) return []
+  if (ran.report) return reportTests(ran.report, 'failed')
   if (argv[0] === process.execPath || argv.includes('--test')) {
     return [...all.matchAll(/^\s*not ok \d+ - (.+?)\s*(#.*)?$/gm)].map(m => m[1]).filter(n => !/\.(m|c)?[jt]sx?$/.test(n) && !/[\\/]/.test(n))
   }
@@ -416,10 +427,12 @@ export function failedTests(argv, ran) {
   const m = all.match(/Tests:?\s+(\d+) failed/)
   return m ? Array.from({ length: Number(m[1]) }, (_, i) => `test ${i + 1}`) : []
 }
-// The tests the runner reported as passing (node: "ok N - <name>", the file itself left out; others: their summary).
+// The tests the runner reported as passing (node: "ok N - <name>", the file itself left out; vitest and jest: their JSON
+// report (B003), else their summary).
 export function passedTests(argv, ran) {
   const all = String(ran.all ?? ran.out ?? '')
   if (ran.exitCode !== 0) return []
+  if (ran.report) return reportTests(ran.report, 'passed')
   if (argv[0] === process.execPath || argv.includes('--test')) return [...all.matchAll(/^\s*ok \d+ - (.+?)\s*(#.*)?$/gm)].map(m => m[1]).filter(n => !/\.(m|c)?[jt]sx?$/.test(n) && !/[\\/]/.test(n))
   const m = all.match(/Tests:?\s+(\d+) passed/)
   return m ? Array.from({ length: Number(m[1]) }, (_, i) => `test ${i + 1}`) : []
@@ -434,8 +447,14 @@ export function reproProblem(test, argv, ran) {
   return null
 }
 
-// Runs a command in the project: { exitCode, out } (out = the last 1500 characters, for the proof and the reason).
+// The JSON report file a command writes (its --outputFile / --outputFile.json), or null (node --test, npm test).
+const reportOf = argv => { const a = argv.find(x => /^--outputFile(\.json)?=/.test(x)); return a ? a.slice(a.indexOf('=') + 1) : null }
+
+// Runs a command in the project: { exitCode, out, report } (out = the last 1500 characters, for the proof and the reason;
+// report = the runner's JSON report when it writes one (B003), cleared before the run so an old one is never read).
 export function runIn(dir, argv, timeout = 300000) {
+  const reportFile = reportOf(argv) ? join(dir, reportOf(argv)) : null
+  if (reportFile) { rmSync(reportFile, { force: true }); mkdirSync(dirname(reportFile), { recursive: true }) }
   const win = process.platform === 'win32' && argv[0] !== process.execPath
   // (NODE_TEST_CONTEXT out: inherited from a node test run around this one, it makes the project's own node --test
   // report to that run and exit 0 even when its test fails)
@@ -444,7 +463,9 @@ export function runIn(dir, argv, timeout = 300000) {
   const r = spawnSync(argv[0], argv.slice(1), { cwd: dir, encoding: 'utf8', timeout, shell: win, env })
   const out = `${r.stdout || ''}${r.stderr || ''}${r.error && r.error.code !== 'ETIMEDOUT' ? `\n${r.error.message}` : ''}`.trim()
   const timedOut = !!(r.error && r.error.code === 'ETIMEDOUT') || (r.status === null && !!r.signal)
-  return { exitCode: r.status === null ? -1 : r.status, timedOut, limitMs: timeout, out: out.slice(-1500), all: out, cmd: argv.map(a => (a === process.execPath ? 'node' : a)).join(' ') }
+  let report = null
+  if (reportFile) { try { report = JSON.parse(readFileSync(reportFile, 'utf8')) } catch (e) { report = null } rmSync(reportFile, { force: true }) }
+  return { exitCode: r.status === null ? -1 : r.status, timedOut, limitMs: timeout, out: out.slice(-1500), all: out, report, cmd: argv.map(a => (a === process.execPath ? 'node' : a)).join(' ') }
 }
 // One test file, run with its limit.
 const runTest = (dir, test) => {
