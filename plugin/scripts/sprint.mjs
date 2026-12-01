@@ -13,6 +13,8 @@
 //   node sprint.mjs plan-write             SPRINT.md + the record, a work branch, the 4.3 plan card composed (shown)
 //   node sprint.mjs next <auto|live>       the loop: which feature runs next ({"start": …} · {"wait": …} · {"done"})
 //   node sprint.mjs feature-start          a feature run starts: 🔨, the builder's brief, the 4.4 progress line (shown)
+//   node sprint.mjs red                    the tests step's done-check (F237): the test writer's tests run and fail,
+//                                          recorded and locked (or nothing to test, said why)
 //   node sprint.mjs prove                  the build's done-check: the builder's tests for each rule run and pass, the
 //                                          suite is green, screenshots when there's a UI; fingerprinted under .bmuz/
 //   node sprint.mjs ready                  4.5's ready-to-check card (shown), 🎛️, tasks ticked, Checked:, committed
@@ -50,6 +52,8 @@ export const REVIEW = `${DEV}/review.md`
 // (review fix 2c) the existing tests a build changed, for the reviewer; the ones it called weakened
 export const CHANGED_TESTS = `${DEV}/changed-tests.md`
 export const WEAKENED = `${DEV}/weakened.json`
+// (F237) the tests written before the build, as the builder and the reviewer read them: the spec, locked
+export const LOCKED = `${DEV}/locked-tests.md`
 export const LOOKBACK = `${DEV}/lookback.json`
 // the lines a step shows (composed from the script here, so they are word for word)
 export const SAY = { plan: `${DEV}/say-plan.md`, progress: `${DEV}/say-progress.md`, stuck: `${DEV}/say-stuck.md`, ready: `${DEV}/say-ready.md`, lookback: `${DEV}/say-lookback.md` }
@@ -349,6 +353,10 @@ export function featureStart(dir, script = loadScript(), now = new Date()) {
   f.baseline = { command: testCommandSha(dir), tests: Object.fromEntries(testFiles(dir).map(t => [t, E.textSha(readIn(dir, t))])) }
   write(dir, CHANGED_TESTS, '')
   write(dir, WEAKENED, '{}\n')
+  // (F237: this run's tests step writes and locks its own)
+  f.locked = {}
+  f.red = []
+  write(dir, LOCKED, '')
   saveRecord(dir, rec)
   writePlan(dir, ROADMAP, setStates(readIn(dir, ROADMAP) || '', { [f.id]: '🔨' }), `${f.id}: building — ${f.name}`)
   write(dir, BRIEF, briefMd(dir, rec, f))
@@ -384,6 +392,95 @@ export function buildResult(dir) {
   }
   return null
 }
+// ---- F237: the tests written before the build ----
+// The test writer's answer (the journal's last "flow.result" of the tests step).
+export function testsResult(dir) {
+  const lines = (readIn(dir, '.bmuz/journal.jsonl') || '').split('\n').filter(Boolean)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let j
+    try { j = JSON.parse(lines[i]) } catch (e) { continue }
+    if (j.ev === 'flow.result' && j.step === 'tests') return j.result && typeof j.result === 'object' ? j.result : null
+  }
+  return null
+}
+// node's TAP, test by test: { ok: [names], failed: { name: why } } (a file's own line — a load failure — left out).
+function tapOf(all) {
+  const lines = String(all ?? '').split('\n')
+  const ok = []
+  const failed = {}
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^\s*(not ok|ok) \d+ - (.+?)\s*(#.*)?$/)
+    if (!m || /\.(m|c)?[jt]sx?$/.test(m[2]) || /[\\/]/.test(m[2])) continue
+    if (m[1] === 'ok') { ok.push(m[2]); continue }
+    let why = ''
+    for (let k = i + 1; k < lines.length && !/^\s*\.\.\.\s*$/.test(lines[k]); k++) {
+      const e = lines[k].match(/^\s*error: (.*)$/)
+      if (!e) continue
+      // (error: 'one line' · error: |- then the message on the lines below)
+      why = /^\|-?$/.test(e[1].trim()) ? (lines.slice(k + 1).find(l => l.trim()) || '').trim() : e[1].trim().replace(/^'(.*)'$/, '$1')
+      break
+    }
+    failed[m[2]] = why
+  }
+  return { ok, failed }
+}
+// The red run (the tests step's done-check): every test the writer named runs and fails — an assertion, or its file
+// can't load because the code it imports isn't written yet (framework SPRINT.md F237 task 1). Refused: a test that
+// passes before anything is built, a syntax error in the test itself, a named test that never ran. Then its files are
+// locked (their fingerprints in the record) and listed for the builder and the reviewer. Nothing to test: said why.
+// Returns { red, journal } — the journal line the engine writes (tests.red / tests.skipped).
+export function red(dir, now = new Date()) {
+  const rec = recordOf(dir)
+  const f = featureOf(dir, rec)
+  const got = testsResult(dir) || {}
+  const tests = listOf(got.tests).filter(t => t && clean(t.file) && clean(t.name)).map(t => ({ rule: clean(t.rule), file: clean(t.file), name: clean(t.name) }))
+  if (!tests.length) {
+    const none = clean(got.none)
+    if (!none) throw new Error('the test writer handed back no tests, and no "none" (why the brief has no rule a test can check): write a failing test for each rule, or say why there is none')
+    f.locked = {}
+    f.red = []
+    saveRecord(dir, rec)
+    write(dir, LOCKED, `No tests were written before the build: ${none}\n`)
+    return { red: [], journal: { ev: 'tests.skipped', why: none } }
+  }
+  const files = [...new Set(tests.map(t => t.file))]
+  for (const file of files) if (!E.isSafePath(file) || !E.isTestFile(file)) throw new Error(`${file} isn't a test file (under tests/, or named *.test.*): the test writer writes tests only`)
+  const found = []
+  for (const file of files) {
+    if (/\.[cm]?js$/.test(file) && existsSync(join(dir, file))) {
+      const c = B.runIn(dir, [process.execPath, '--check', file], 60000)
+      if (c.exitCode !== 0) throw new Error(`${file} has a syntax error, so it tests nothing: ${c.out.slice(-300)} — fix the test itself (it must fail because the feature isn't built, not because it can't be read)`)
+    }
+    const argv = B.testCommand(dir, file)
+    const r = B.runIn(dir, argv, B.testLimitMs(dir))
+    if (r.timedOut) throw new Error(`${file} didn't finish in ${Math.round(r.limitMs / 1000)} s and was stopped: a test must end with a failure, not hang`)
+    const node = argv[0] === process.execPath
+    const tap = tapOf(r.all)
+    // (code not written yet: node names the missing export, module or package; its path cut to the file's name)
+    const missing = ((r.all.match(/does not provide an export named '[^']+'|Cannot find (?:module|package) '[^']+'/) || [])[0] || '').replace(/'([^']*[\\/])([^'\\/]+)'/, "'$2'")
+    const nothingRan = !tap.ok.length && !Object.keys(tap.failed).length
+    for (const t of tests.filter(x => x.file === file)) {
+      const hit = names => names.find(p => p === t.name || p.includes(t.name))
+      if (node ? hit(tap.ok) : r.exitCode === 0) throw new Error(`"${t.name}" passes before anything is built, so it checks nothing new: make it check what the rule (${t.rule || 'its rule'}) asks for (${r.cmd})`)
+      const failedAs = node ? hit(Object.keys(tap.failed)) : null
+      if (failedAs !== undefined && failedAs !== null) { found.push({ ...t, why: `it failed: ${tap.failed[failedAs] || 'the test failed'}` }); continue }
+      if (missing && nothingRan) { found.push({ ...t, why: `the code it needs isn't written yet: ${missing}` }); continue }
+      if (!node && r.exitCode !== 0) { found.push({ ...t, why: 'its file fails' }); continue }
+      throw new Error(`"${t.name}" didn't run in ${file}: the runner reported ${[...tap.ok, ...Object.keys(tap.failed)].map(p => `"${p}"`).join(', ') || 'no tests'} (${r.out.slice(-300)})`)
+    }
+  }
+  f.locked = Object.fromEntries(files.map(x => [x, E.textSha(readIn(dir, x))]))
+  f.red = found
+  saveRecord(dir, rec)
+  write(dir, LOCKED, [
+    `# Tests written before the build — locked: they are the spec (${day(now)})`,
+    'A helper who saw only the brief and the rulebook wrote these, and the engine ran them: each one failed. Build the feature so they pass. Never change these files: the engine refuses a build that does. Add tests of your own in new files.',
+    '',
+    ...found.map(t => `- ${t.file} — "${t.name}" (${t.rule || 'its rule'}) — before the build: ${t.why.length > 200 ? t.why.slice(0, 200) + '…' : t.why}`),
+  ].join('\n') + '\n')
+  return { red: found, journal: { ev: 'tests.red', tests: found.map(t => ({ name: t.name, file: t.file, why: t.why.slice(0, 200) })) } }
+}
+
 // The reviewer's confirmed findings (the review step's flow result), written for the builder that fixes them.
 export function reviewSave(dir) {
   const lines = (readIn(dir, '.bmuz/journal.jsonl') || '').split('\n').filter(Boolean)
@@ -453,6 +550,9 @@ export function weakProblem(dir, f) {
   if (!b) return { changed: [] }
   if (b.command !== testCommandSha(dir)) return { why: `the test command changed since ${f.id} started (package.json's "test" or "check:fast" script): a build never changes what proves it; put it back` }
   const changed = Object.entries(b.tests || {}).filter(([t, sha]) => E.textSha(readIn(dir, t)) !== sha).map(([t]) => t)
+  // (F237: the tests written before the build are locked — the builder adds tests in new files, never changes these)
+  const relocked = Object.entries(f.locked || {}).filter(([t, sha]) => E.textSha(readIn(dir, t)) !== sha).map(([t]) => t)
+  if (relocked.length) return { why: `the build changed ${relocked.join(', ')}: written before the build from the brief, ${relocked.length === 1 ? 'it is' : 'they are'} locked (the spec, ${LOCKED}) — put ${relocked.length === 1 ? 'it' : 'them'} back as written and build the feature so ${relocked.length === 1 ? 'it passes' : 'they pass'}; add tests of your own in new files`, changed }
   const weak = readJson(dir, WEAKENED) || {}
   const still = Object.entries(weak).filter(([t, sha]) => E.textSha(readIn(dir, t)) === sha).map(([t]) => t)
   if (still.length) return { why: `the reviewer found ${still.join(', ')} weakened (it checks less than before): put it back as it was, or make it check at least as much, then it is proven again`, changed }
@@ -469,7 +569,10 @@ export function prove(dir, script = loadScript(), now = new Date()) {
   const built = buildResult(dir)
   const weak = weakProblem(dir, f)
   write(dir, CHANGED_TESTS, changedTestsMd(dir, weak.changed || []))
-  const p = weak.why || proofProblem(dir, built || {})
+  // (F237: the locked tests are proven with the builder's own: they must pass now)
+  const own = listOf(built && built.tests)
+  const locked = listOf(f.red).filter(t => !own.some(o => o && clean(o.file) === t.file && clean(o.name) === t.name)).map(({ rule, file, name }) => ({ rule, file, name }))
+  const p = weak.why || proofProblem(dir, { ...(built || {}), tests: [...own, ...locked] })
   if (typeof p === 'string') {
     f.tries = [...listOf(f.tries), { at: now.toISOString(), why: p }]
     saveRecord(dir, rec)
@@ -851,6 +954,10 @@ if (isMain) {
     } else if (mode === 'feature-start') {
       const f = featureStart(dir)
       say(true, `✔ building ${named(f)} (run ${f.runs})`)
+    } else if (mode === 'red') {
+      const r = red(dir)
+      // (F237: the last line is the engine's journal line, tests.red / tests.skipped)
+      say(true, `${r.red.length ? `✔ ${r.red.length} test${r.red.length === 1 ? '' : 's'} written before the build fail, locked for it: ${LOCKED}` : `✔ nothing to test first: ${r.journal.why}`}\n${JSON.stringify({ journal: r.journal })}`)
     } else if (mode === 'prove') {
       const p = prove(dir)
       say(true, `✔ ${p.feature}: ${p.tests.length} tests for its rules pass, ${p.passed} in all; the suite is green${p.ui ? '; phone and desktop screenshots' : ''}`)

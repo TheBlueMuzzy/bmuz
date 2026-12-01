@@ -1253,6 +1253,17 @@ export function doneCheck(step, vars, look) {
   return { ok: false, why: `unknown done-check type ${d.type}` }
 }
 
+// F237: a done-check's own journal line — its last line of JSON {"journal": {"ev": "<step id>.<what>", …}} — for the
+// engine to write (only the engine writes the journal). Only an event under the step's own name ("tests.red" from the
+// tests step), so a script can never write one of the engine's own events. Returns the lines to write ([] = none).
+export function journalFrom(step, stdout) {
+  const last = String(stdout ?? '').trim().split('\n').pop()
+  const j = parseJson(last)
+  const e = j && j.journal && typeof j.journal === 'object' ? j.journal : null
+  if (!e || typeof e.ev !== 'string' || !e.ev.startsWith(`${step.id}.`)) return []
+  return [{ ...e, ev: e.ev, step: step.id }]
+}
+
 // The command a "script-ok" done-check runs, holes filled (null = this check runs nothing).
 export function checkRun(step, vars) {
   const d = step.done

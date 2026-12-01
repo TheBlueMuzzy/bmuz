@@ -1,7 +1,7 @@
 {
   "id": "feature",
   "version": 1,
-  "description": "One feature of Develop's sprint (F216, the approved script's 4.4–4.6), run by Develop's loop as a side trip and kept in .bmuz/feature-runs/: the progress line → built by a fresh builder helper (every rule a test; proven by a script that runs them) → reviewed by a separate read-only reviewer, the confirmed findings fixed once (proven again) → ready for you to check → Play & Approve (nothing is done without your OK; an auto run leaves it as a question) → Tune & Revise (one setting, or the rule back to the rulebook) → recorded and committed",
+  "description": "One feature of Develop's sprint (F216, the approved script's 4.4–4.6), run by Develop's loop as a side trip and kept in .bmuz/feature-runs/: the progress line → its tests written first by a fresh helper who sees only the brief and the rulebook, run by the engine to show they fail, and locked (F237) → built by a fresh builder helper (every rule a test; proven by a script that runs them) → reviewed by a separate read-only reviewer, the confirmed findings fixed once (proven again) → ready for you to check → Play & Approve (nothing is done without your OK; an auto run leaves it as a question) → Tune & Revise (one setting, or the rule back to the rulebook) → recorded and committed",
   "watchdogMs": 1800000,
   "steps": [
     {
@@ -12,7 +12,14 @@
       "show": ".bmuz/develop/say-progress.md"
     },
     {
-      "id": "build", "kind": "flow", "needs": ["start"], "no": "4.4", "title": "Build & Prove",
+      "id": "tests", "kind": "flow", "needs": ["start"], "no": "4.4", "title": "Build & Prove",
+      "description": "The tests first: a fresh helper who sees only the brief and the rulebook writes a failing test for each rule; the engine runs them, records that they fail, and locks them for the build",
+      "workflow": "bmuz:build-flow", "args": { "mode": "tests", "brief": ".bmuz/develop/brief.md" },
+      "agentTools": ["Read", "Glob", "Grep", "Write", "Edit", "ToolSearch", "StructuredOutput"], "protect": "tests", "retries": 1, "timeoutMs": 1200000,
+      "done": { "type": "script-ok", "run": ["node", "{plugin}/scripts/sprint.mjs", "red"] }
+    },
+    {
+      "id": "build", "kind": "flow", "needs": ["tests"], "no": "4.4", "title": "Build & Prove",
       "description": "A fresh builder helper builds it, every rule with a test; the engine runs the tests",
       "workflow": "bmuz:build-flow", "args": { "mode": "build", "brief": ".bmuz/develop/brief.md", "tries": ".bmuz/develop/tries.md" },
       "agentTools": ["Read", "Glob", "Grep", "Write", "Edit", "mcp__bmuz__run", "ToolSearch", "StructuredOutput"], "protect": true, "timeoutMs": 2400000,

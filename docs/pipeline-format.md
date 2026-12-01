@@ -91,6 +91,7 @@ Every fixed line BMUZ says lives in ONE file, `plugin/script.md` (its head expla
 - `workflow` (needed): `plugin:name`, like `bmuz:hello-flow` → `plugin/workflows/hello-flow.js`.
 - `args`: the workflow's inputs, `{holes}` allowed.
 - `agentTools`: the only tools the workflow's helpers may use.
+- `protect` (F216 review fix 2b, F237): `true` — its helpers can't write the plan files (.planning/), change package.json's scripts or empty an existing test (Develop's builder); `"tests"` — besides that, they write new test files only, never code or an existing test (Develop's test writer, who writes the tests before the build).
 - `stuck` (F216): a `.md` file (inside the project, or `.bmuz/develop/`) the step's done-check writes when it has failed twice; before the last try the engine's launch message has Claude write it to the creative word for word (journaled as a `line`, checked at the turn's end). Develop's build: "… isn't working, and two tries haven't fixed it …".
 - `craft`, `done`, `writes`.
 
@@ -144,7 +145,7 @@ Time (F216 review fix 10): each test run a check makes gets 10 minutes, or the p
 | `result-has` | `key` | the talk step's result has `key` (talk steps only: they are the only ones that hand back a result) |
 | `file-contains` | `path`, `text` | the file exists and contains the text |
 | `file-json-has` | `path`, `key` | the file is JSON and has `key` |
-| `script-ok` | `run` | the command (a list, `{holes}` allowed, run in the project folder) exits 0; its output is the reason when it doesn't. Like the research flow's `["node", "{plugin}/scripts/check-sources.mjs", ".planning/research/discover.md"]` |
+| `script-ok` | `run` | the command (a list, `{holes}` allowed, run in the project folder) exits 0; its output is the reason when it doesn't. Like the research flow's `["node", "{plugin}/scripts/check-sources.mjs", ".planning/research/discover.md"]`. (F237) A passing check whose last line is `{"journal": {"ev": "<step id>.<what>", …}}` gets that line written to the journal by the engine — only under the step's own name, so Develop's red run writes `tests.red` / `tests.skipped` and never one of the engine's own events |
 
 No `done` = the step passes when it ends.
 A talk step's done-check may also use its own results as `{holes}` (F215: the bug pipeline's `reproduce` runs `bugs.mjs repro {test}`, the test it just wrote). A command argument that is one whole hole holding a list or an object goes as JSON (`hits-fail {hits}`).

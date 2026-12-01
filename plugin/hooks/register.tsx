@@ -832,6 +832,8 @@ async function look($: any, step: any, result: any) {
     const late = E.checkTimedOutWhy(ran, limit)
     if (late) ran = { ...ran, exitCode: -1, stdout: late }
     await journal($, { ev: 'check.ran', step: step.id, exitCode: ran.exitCode, stdout: String(ran.stdout ?? '').trim().slice(0, 600) })
+    // (F237: the check's own line, under the step's name — the red run's "tests.red" / "tests.skipped")
+    if (ran.exitCode === 0) for (const j of E.journalFrom(step, ran.stdout)) await journal($, j)
   }
   return { result, files, ran }
 }

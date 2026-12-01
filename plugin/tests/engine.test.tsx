@@ -2231,6 +2231,29 @@ test('F237 task 2: in a step protected "tests" (the test writer) the helper writ
   expect(w.files['/proj/src/turn.js']).toBeUndefined()
 })
 
+test('F237 task 3: a passing done-check\'s last line {"journal": …} is written to the journal under the step\'s own name (tests.red), after its check.ran', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
+  const said = '✔ 1 test written before the build fails\n' + JSON.stringify({ journal: { ev: 'tests.red', tests: [{ name: 'F01 a turn passes', file: 'tests/F01-turn.test.mjs', why: 'it failed: 0 !== 1' }] } })
+  const w = world(on, base({}), (argv: string[]) => (argv.includes('red') ? { exitCode: 0, stdout: said } : String(argv[1]).endsWith('ls.mjs') ? { exitCode: 0, stdout: '[]' } : { exitCode: 0, stdout: '{}' }))
+  const p = JSON.parse(w.files.PIPELINE)
+  p.steps[2] = { id: 'tests', kind: 'flow', needs: ['approve'], workflow: 'bmuz:hello-flow', agentTools: ['Read', 'Write'], protect: 'tests', done: { type: 'script-ok', run: ['node', 'sprint.mjs', 'red'] } }
+  for (const s of p.steps) s.needs = s.needs.map((n: string) => (n === 'plan' ? 'tests' : n))
+  w.files.PIPELINE = JSON.stringify(p)
+  w.files['/proj/.bmuz/state.json'] = state({ finished: ['name', 'approve'] })
+  await start($, false)
+  await $.prompt.submit({ text: 'bmuz go' } as any)
+  await turn($, 't1')
+  await $.tool.call({ tool: 'Workflow', name: 'bmuz:hello-flow', args: {}, tool_use_id: 'tu9' } as any)
+  await $.prompt.submit({ text: `<task-notification>\n<task-id>wf</task-id>\n<tool-use-id>tu9</tool-use-id>\n<status>completed</status>\n<result>{"tests": []}</result>\n</task-notification>`, origin: { kind: 'task-notification' } } as any)
+  const js = events(w)
+  const at = js.findIndex((j: any) => j.ev === 'tests.red')
+  expect(at).toBeGreaterThan(js.findIndex((j: any) => j.ev === 'check.ran' && j.step === 'tests'))
+  expect(js[at]).toMatchObject({ step: 'tests', tests: [{ name: 'F01 a turn passes' }] })
+  expect(js.find((j: any) => j.ev === 'step.done' && j.step === 'tests')).toBeTruthy()
+})
+
 test('F216 review fix 2d: something that changes the engine\'s own files during a helper run (the journal, the state, .bmuz/develop/) is put back, and the try counts as failed', async ($, on) => {
   mock.clock(on, { now: 1000 })
   const prompts: string[] = []
