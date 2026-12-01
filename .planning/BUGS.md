@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 3 (P0 0 · P1 2 · P2 1 · P3 0)
+Open: 4 (P0 0 · P1 2 · P2 1 · P3 1)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -20,5 +20,12 @@ Develop proof refuses every vitest test by name
 Steps: 1. A game whose test command is vitest (every web game: React + Vite) 2. Develop: a feature built with tests named in the build result 3. sprint.mjs prove runs the named tests · Expected: The named tests that passed count as run, and the proof goes through · Actual: bugs.mjs passedTests (line 420) only reads test names from node --test output; for vitest/jest it returns "test 1" … "test n", so sprint.mjs:422 never matches a real name and says the test "didn't run" — no feature in a vitest game can be proven · How often: every time, in any project whose tests are not node --test (the headless garden uses node --test, so the checks never saw it)
 Evidence: found 2026-12-01 by the F237 — Tests written before the build reviewer; main read bugs.mjs:405-425 and sprint.mjs:418-422
 <!-- /bmuz bug:b003 -->
+
+### B004 · P3 · open · found 2026-12-01
+<!-- bmuz bug:b004 · 3134c48c -->
+Any folder named test or tests counts as a test folder
+Steps: 1. A game with a data folder named test, e.g. content/test/level.json 2. A Develop step whose guard allows writing tests only (the builder may not change locked tests; the F237 test writer may write tests only) · Expected: Only real test files (tests/… at the project root, or *.test.* files) count as tests · Actual: engine.js isTestFile treats anything under any test/, tests/ or __tests__/ folder at any depth as a test, so a test-only step can write ordinary code or data there · How often: every time such a folder exists (rare in Muzzy games so far)
+Evidence: found 2026-12-01 by the F237 — Tests written before the build reviewer (engine.js ~2466); older than F237
+<!-- /bmuz bug:b004 -->
 
 ## Fixed (newest first)
