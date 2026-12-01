@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 5 (P0 0 · P1 2 · P2 2 · P3 1)
+Open: 6 (P0 0 · P1 2 · P2 2 · P3 2)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -34,5 +34,12 @@ A Develop step can write outside the project unchecked
 Steps: 1. A Develop build (or the F237 test writer) step with a write guard (what it may change) 2. The helper writes a file by an absolute path outside the project · Expected: The guard checks every write, and refuses one outside the project · Actual: register.tsx (~2648) skips the whole write guard when projectPath returns null, so a write outside the project is never checked · How often: every time a step writes by an absolute path outside the project
 Evidence: found 2026-12-01 by the F237 — Tests written before the build reviewer; older than F237
 <!-- /bmuz bug:b005 -->
+
+### B006 · P3 · open · found 2026-12-01
+<!-- bmuz bug:b006 · d84d4711 -->
+Test sessions get the BMUZ checkup reminder
+Steps: 1. The BMUZ checkup is due on this PC (session start says so) 2. npm run check:headless (ideate-garden) · Expected: A test session starts clean, so BMUZ opens with its welcome · Actual: The session-start hook adds the checkup reminder to every headless session too; haiku then opens with "Starting BMUZ… the BMUZ checkup is due" instead of "Welcome to BMUZ", and the ideate opening check fails (3 runs of 3 on 2026-12-01) · How often: every time the checkup is due
+Evidence: ~/Documents/dev/.scratch/bmuz-garden-ideate/run-output.txt line 1; found while moving the Claude Code pin to 2.1.333
+<!-- /bmuz bug:b006 -->
 
 ## Fixed (newest first)
