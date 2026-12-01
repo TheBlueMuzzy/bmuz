@@ -53,6 +53,29 @@ test('fix: the builder reads the confirmed findings (none = change nothing) and 
   assert.deepEqual(r.result, REPORT)
 })
 
+// F237 task 4: the builder (and the fixer) and the reviewer are told the locked tests are the spec.
+test('F237 builder and fixer: the locked tests are the spec — make them pass, never change them, add tests in new files', async () => {
+  for (const mode of ['build', 'fix']) {
+    const r = await runFlow({ mode }, () => REPORT)
+    const p = r.prompts[0].prompt
+    assert.match(p, /Read \.bmuz\/develop\/locked-tests\.md/, mode)
+    assert.match(p, /written before the build/, mode)
+    assert.match(p, /they are the spec/i, mode)
+    assert.match(p, /never change (them|those files)/i, mode)
+    assert.match(p, /new files/, mode)
+  }
+  const r = await runFlow({ mode: 'build', locked: 'x/locked.md' }, () => REPORT)
+  assert.match(r.prompts[0].prompt, /Read x\/locked\.md/)
+})
+
+test('F237 reviewer: the locked tests are the spec; it flags one that passes for the wrong reason', async () => {
+  const r = await runFlow({ mode: 'review' }, () => ({ findings: [], weakened: [] }))
+  const p = r.prompts[0].prompt
+  assert.match(p, /\.bmuz\/develop\/locked-tests\.md/)
+  assert.match(p, /they are the spec/i)
+  assert.match(p, /passes for the wrong reason/)
+})
+
 // F237 task 2: the tests are written first, by a fresh helper who sees only the brief and the rulebook (and may read
 // the existing code for its API), never the builder's work; it lists its files for the engine, or says why there is
 // nothing to test (look/feel only).
