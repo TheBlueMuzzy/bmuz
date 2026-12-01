@@ -981,6 +981,51 @@ const scenarios = {
     check('F216 (develop): the script\'s lines for this run were all said', need.every(id => ids.has(id)) && ['plan-write', 'start', 'ready', 'lookback-write'].every(s => js.some(j => j.ev === 'show' && j.step === s)), `not said: ${need.filter(id => !ids.has(id)).join(', ')}`)
   },
 
+  // F237: tests written before the build, on the garden race at Design's end (like develop-garden's run 1, an auto run),
+  // stopped once the first feature's build is proven: a fresh test writer's tests → the engine's red run (tests.red) →
+  // the build → prove, with the locked tests among the proof's; then a locked test changed by hand is refused by prove.
+  async 'develop-tests-first'() {
+    const dir = gardenScratch('bmuz-garden-tests-first')
+    cpSync(join(here, 'fixtures', 'garden-designed'), dir, { recursive: true })
+    for (const args of [['init', '-q', '-b', 'main'], ['config', 'user.email', 'test@example.com'], ['config', 'user.name', 'BMUZ test'], ['add', '-A'], ['commit', '-q', '-m', 'the garden, as Design left it']]) spawnSync('git', args, { cwd: dir })
+    const design = JSON.parse(readFileSync(join(plugin, 'pipelines', 'design.json'), 'utf8'))
+    mkdirSync(join(dir, '.bmuz'), { recursive: true })
+    writeFileSync(join(dir, '.bmuz/state.json'), JSON.stringify({ ...E.freshState('design'), finished: design.steps.map(s => s.id), status: 'done' }, null, 2))
+    writeFileSync(join(dir, 'bmuz.json'), JSON.stringify({ pipeline: 'design' }, null, 2))
+    const read = f => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : null)
+    const json = f => { try { return JSON.parse(read(f) || 'null') } catch (e) { return null } }
+    const js = () => journalOf(dir)
+    // (stopped as soon as the first feature's build step is done: its proof passed)
+    const proven = () => js().some(j => j.ev === 'step.done' && j.step === 'build')
+    const blocked = () => js().some(j => j.ev === 'blocked')
+    await runUntil(dir, 'bmuz go', `${TOOLS} Edit ToolSearch mcp__bmuz__say`, () => proven() || blocked(), 2_700_000)
+    const all = js()
+    const at = (ev, step) => all.findIndex(j => j.ev === ev && (!step || j.step === step))
+    const red = all.find(j => j.ev === 'tests.red')
+    const skipped = all.find(j => j.ev === 'tests.skipped')
+    const wrote = all.filter(j => j.ev === 'flow.result' && j.step === 'tests').pop()
+    console.log(`      (test writer: ${JSON.stringify(wrote && wrote.result).slice(0, 400)})`)
+    console.log(`      (red: ${JSON.stringify(red || skipped).slice(0, 600)})`)
+    check('F237: a fresh test writer (build-flow "tests") ran before the build and handed back its tests', !!wrote && at('flow.result', 'tests') < at('step.start', 'build') && at('step.start', 'build') > 0, trailOf(all.filter(j => /^(step|flow|tests|retry|blocked|check)/.test(j.ev))))
+    check('F237: the engine\'s red run journaled tests.red (each test failed, and why) before the build started', !!red && Array.isArray(red.tests) && red.tests.length > 0 && red.tests.every(t => t.name && t.why) && at('tests.red') < at('step.start', 'build'), JSON.stringify(red || skipped || null))
+    const rec = json('.bmuz/develop/sprint.json') || { features: [] }
+    const f = rec.features.find(x => Object.keys(x.locked || {}).length) || rec.features[0] || {}
+    const locked = Object.keys(f.locked || {})
+    const proof = json(`.bmuz/develop/${f.id}.json`)
+    check('F237: the build was proven with the locked tests among the proof\'s (they pass now)', proven() && !!proof && (red ? red.tests.every(t => proof.tests.some(p => p.file === t.file && p.name === t.name)) : false), JSON.stringify({ locked, proof: proof && proof.tests }))
+    const deviations = all.filter(j => j.ev === 'deviation' && j.step === 'tests')
+    console.log(`      (the test writer's refused writes: ${deviations.map(j => j.why).join(' | ') || 'none'})`)
+    // a locked test changed by hand: the engine's own proof refuses it
+    if (locked.length) {
+      const file = locked[0]
+      const was = read(file)
+      writeFileSync(join(dir, file), was + '\n// changed after the lock\n')
+      const r = spawnSync(process.execPath, [join(plugin, 'scripts', 'sprint.mjs'), 'prove'], { cwd: dir, encoding: 'utf8', timeout: 600_000 })
+      writeFileSync(join(dir, file), was)
+      check('F237: prove refuses a build that changed a locked test', r.status === 1 && /locked/.test(r.stdout), (r.stdout + r.stderr).slice(0, 400))
+    } else check('F237: prove refuses a build that changed a locked test', false, 'nothing was locked')
+  },
+
   // F219: Deliver on the garden race at Develop's end (tests/fixtures/garden-developed: v0.1's musts approved, ready to
   // deliver, a dev/vertical-slice branch, a tiny web game). NOTHING REAL: origin is a bare repository in a folder beside
   // it, the "host" is tests/fixtures/fake-host.mjs on 127.0.0.1, and the release scripts' cleanup stands aside.
