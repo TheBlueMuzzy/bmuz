@@ -52,3 +52,31 @@ test('fix: the builder reads the confirmed findings (none = change nothing) and 
   assert.match(r.prompts[0].prompt, /Read \.bmuz\/develop\/review\.md: its confirmed findings\. If it says there are none, change nothing/)
   assert.deepEqual(r.result, REPORT)
 })
+
+// F237 task 2: the tests are written first, by a fresh helper who sees only the brief and the rulebook (and may read
+// the existing code for its API), never the builder's work; it lists its files for the engine, or says why there is
+// nothing to test (look/feel only).
+test('F237 tests: a fresh test writer, before the build — brief + rulebook, the code read-only, tests only, one failing test per rule, its files listed', async () => {
+  const WROTE = { tests: [{ rule: 'a seed grows in a row', file: 'tests/F01-seeds.test.mjs', name: 'F01 a seed grows in a row' }], files: ['tests/F01-seeds.test.mjs'] }
+  const r = await runFlow({ mode: 'tests' }, () => WROTE)
+  assert.equal(r.prompts.length, 1)
+  const p = r.prompts[0]
+  assert.equal(p.opts.label, 'write the tests first')
+  assert.equal(p.opts.phase, 'Tests')
+  assert.ok(p.opts.schema.required.includes('tests'))
+  assert.ok(p.opts.schema.properties.none, 'a "none" answer: why there is nothing to test')
+  assert.ok(p.opts.schema.properties.files)
+  assert.match(p.prompt, /before anyone builds it/)
+  assert.match(p.prompt, /Read \.bmuz\/develop\/brief\.md first/)
+  assert.match(p.prompt, /\.planning\/design\/RULEBOOK\.md/)
+  assert.match(p.prompt, /existing code.*only to learn/i)
+  assert.match(p.prompt, /a test for each rule/i)
+  assert.match(p.prompt, /fail/)
+  assert.match(p.prompt, /new test files only/)
+  assert.match(p.prompt, /never change or delete an existing test/i)
+  assert.match(p.prompt, /tries\.md/, 'it is told not to read the builder\'s earlier tries')
+  assert.match(p.prompt, /"none"/)
+  assert.doesNotMatch(p.prompt, /mcp__bmuz__run/, 'the engine runs the tests, not the writer')
+  assert.deepEqual(r.result, WROTE)
+  await assert.rejects(runFlow({ mode: 'tests' }, () => null), /the test writer did not come back/)
+})

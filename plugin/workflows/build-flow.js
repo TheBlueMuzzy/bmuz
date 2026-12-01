@@ -1,8 +1,9 @@
 export const meta = {
   name: 'build-flow',
   description: 'Develop build & prove (the script\'s 4.4): one fresh builder helper builds one feature from its brief, every rule with a test; separately, a read-only reviewer checks it and a second helper confirms each finding; the confirmed findings go back to a builder once. The engine\'s script proves it (the tests run and pass), never a helper\'s word',
-  whenToUse: 'Started by the BMUZ engine in the feature pipeline; args { mode: "build" | "review" | "fix", brief, tries, review }',
+  whenToUse: 'Started by the BMUZ engine in the feature pipeline; args { mode: "tests" | "build" | "review" | "fix", brief, tries, review, locked }',
   phases: [
+    { title: 'Tests', detail: 'a fresh test writer who sees only the brief and the rulebook: a failing test for each rule, before the build (F237)' },
     { title: 'Build', detail: 'one fresh builder: code, a test for every rule, screenshots when there is a UI' },
     { title: 'Review', detail: 'a reviewer who did not build it, reading only; each finding confirmed by another reader' },
     { title: 'Fix', detail: 'the confirmed findings, once' },
@@ -51,6 +52,35 @@ const RULES = [
   '- Human-readable code, small changes, nothing beyond the feature.',
   '- Your answer: "tests" (each {rule, file, name}: the exact test name), "changed" (up to 3 short lines from the player\'s side: what they can now do or see), "try" (one thing for the creative to try), "pc" and "phone" (how to play it: a link or a command; leave out if none), "screens" ({size: "phone"|"desktop", file}), "files" (what you changed).',
 ].join('\n')
+
+// F237: the tests come first, from a fresh helper who sees only the brief and the rulebook (it may read the existing
+// code, only for its API) and never the builder's work: a test the builder didn't write can't be bent to fit the code
+// (framework SPRINT.md F237 task 1: OpenReplay "the implementing session should only ever see tests it is not allowed to
+// change"; Sogl "TDD as a stopping condition"). The engine runs them and records that they fail (sprint.mjs red), and
+// locks its files: prove refuses a build that changed them. Its step is protected "tests": it can write test files only.
+if (a.mode === 'tests') {
+  phase('Tests')
+  const WROTE = {
+    type: 'object',
+    properties: {
+      tests: { type: 'array', items: { type: 'object', properties: { rule: { type: 'string' }, file: { type: 'string' }, name: { type: 'string' } }, required: ['rule', 'file', 'name'] } },
+      files: { type: 'array', items: { type: 'string' } },
+      none: { type: 'string' },
+    },
+    required: ['tests'],
+  }
+  const got = await agent([
+    'You write the tests for one feature of a game before anyone builds it. The builder comes after you and never talks to you; its work does not exist yet.',
+    'Rules:',
+    `- Read ${brief} first (the feature: what the creative will see, when it is done, what it is not doing yet), then .planning/design/RULEBOOK.md (the rules: the single truth), .planning/TDD.md (how the game is built: where code lives) and content/ (the settings the game reads).`,
+    `- Read nothing else in .bmuz/ (not ${tries}, not the review): only the brief. You may read the existing code and tests only to learn their API (module paths, function names, how a test is set up) — never change them.`,
+    '- Write a test for each rule this feature builds (node --test unless package.json says otherwise), named "<feature id> <the rule in a few words>". Each test checks the behaviour the rule asks for, so it fails now and passes once the feature is built. Importing code the feature will add (a module or a function not there yet) is fine: the TDD says where it goes. Tests check behaviour, not wording; take numbers a designer tunes from content/, never write them in.',
+    '- Write new test files only (tests/<feature id>-<what>.test.mjs). Never change or delete an existing test, and never write anything but test files: the engine refuses it. There is no Bash and you do not run the tests: the engine runs them and checks that each one fails.',
+    '- Your answer: "tests" (each {rule, file, name}: the exact test name), "files" (the test files you wrote). If the brief has no rule a test can check (it is only how something looks or feels), write nothing and answer "tests": [] with "none": why, in one line.',
+  ].join('\n'), { label: 'write the tests first', phase: 'Tests', schema: WROTE })
+  if (!got) throw new Error('the test writer did not come back')
+  return got
+}
 
 if (a.mode === 'review') {
   phase('Review')

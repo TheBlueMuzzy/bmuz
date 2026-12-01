@@ -2650,8 +2650,9 @@ export const register: Register = on => {
         // (F216 review fix 2b: a protected step's helper — Develop's builder — can't change the plan files,
         // package.json's scripts, or empty an existing test)
         const cur = E.stepById(ctx.pipeline, stepId)
-        if (call.agentId && cur && cur.kind === 'flow' && cur.protect === true) {
-          const why = E.protectProblem(rel, before, E.editedText({ ...(e as any), tool: call.tool }, before))
+        // (F237: protect "tests" — the test writer — new test files only)
+        if (call.agentId && cur && cur.kind === 'flow' && (cur.protect === true || cur.protect === 'tests')) {
+          const why = E.protectProblem(rel, before, E.editedText({ ...(e as any), tool: call.tool }, before), cur.protect)
           if (why) {
             await journal($, { ev: 'deviation', step: stepId, tool: call.tool, agentId: call.agentId, why })
             return { deny: `BMUZ engine: ${why}` }

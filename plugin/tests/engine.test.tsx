@@ -2215,6 +2215,22 @@ test('F216 review fix 2b: in a protected step the builder helper can\'t write th
   expect(w.files['/proj/package.json']).toBe(JSON.stringify({ scripts: { test: 'node --test' } }))
 })
 
+test('F237 task 2: in a step protected "tests" (the test writer) the helper writes new test files only: code and an existing test are refused', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const w = world(on, base({}))
+  const p = JSON.parse(w.files.PIPELINE)
+  p.steps[2] = { id: 'plan', kind: 'flow', needs: ['approve'], workflow: 'bmuz:hello-flow', agentTools: ['Read', 'Write', 'Edit'], protect: 'tests' }
+  w.files.PIPELINE = JSON.stringify(p)
+  w.files['/proj/.bmuz/state.json'] = state({ current: 'plan', status: 'working', finished: ['name', 'approve'], flow: { args: {}, toolUseId: 'tu1', taskId: 'wf1' } })
+  w.files['/proj/tests/a.test.mjs'] = "test('x', () => {})"
+  await start($, false)
+  const h = { agentId: 'helper-1' }
+  expect(why(await $.tool.call({ tool: 'Write', ...h, file_path: '/proj/src/turn.js', content: 'export const x = 1' } as any))).toMatch(/writes tests only/)
+  expect(why(await $.tool.call({ tool: 'Edit', ...h, file_path: '/proj/tests/a.test.mjs', old_string: "'x'", new_string: "'y'" } as any))).toMatch(/existing test/)
+  expect(refused(await $.tool.call({ tool: 'Write', ...h, file_path: '/proj/tests/F01-turn.test.mjs', content: "test('F01 a turn passes', () => {})" } as any))).toBe(false)
+  expect(w.files['/proj/src/turn.js']).toBeUndefined()
+})
+
 test('F216 review fix 2d: something that changes the engine\'s own files during a helper run (the journal, the state, .bmuz/develop/) is put back, and the try counts as failed', async ($, on) => {
   mock.clock(on, { now: 1000 })
   const prompts: string[] = []

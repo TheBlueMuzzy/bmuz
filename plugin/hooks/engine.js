@@ -261,7 +261,7 @@ export function checkPipeline(p) {
     }
     if (s.kind === 'gate' && s.auto !== undefined && !['stop', 'carry'].includes(s.auto)) problems.push(`${at} (gate): "auto" must be "stop" (an auto run stops at the gate, the default) or "carry" (it notes the question and carries on with the plan as it stands)`)
     if (s.kind === 'script' && s.loop !== undefined && !(typeof s.loop === 'string' && NAME_RE.test(s.loop))) problems.push(`${at} (script): "loop" must be the name of the pipeline it runs for each item, like "feature"`)
-    if (s.kind === 'flow' && s.protect !== undefined && typeof s.protect !== 'boolean') problems.push(`${at} (flow): "protect" must be true or false`)
+    if (s.kind === 'flow' && s.protect !== undefined && typeof s.protect !== 'boolean' && s.protect !== 'tests') problems.push(`${at} (flow): "protect" must be true, false or "tests"`)
     if (s.kind === 'flow' && s.stuck !== undefined && !(isShowPath(s.stuck) && s.stuck.endsWith('.md'))) problems.push(`${at} (flow): "stuck" must be a .md file the done-check writes, like .bmuz/develop/say-stuck.md`)
     if (s.show !== undefined && !(isShowPath(s.show) && s.show.endsWith('.md') && !/\{/.test(s.show))) problems.push(`${at}: "show" must be a .md file inside the project with no {holes}, like .planning/research/so-far.md`)
     if (s.when !== undefined && !(typeof s.when === 'string' && /^\{\w+\}$/.test(s.when))) problems.push(`${at}: "when" must be one {hole}: a result of a talk step this step needs, like "{priorArt}"`)
@@ -2467,10 +2467,12 @@ export function editedText(call, before) {
 }
 // Why a protected step's helper may not make this change (null = it may): the plan files (.planning/: the roadmap, the
 // sprint and the plans change only through sprint.mjs), package.json's "scripts" (the test command is the proof's), and
-// an existing test emptied.
-export function protectProblem(rel, before, after) {
+// an existing test emptied. protect "tests" (F237, the test writer who writes before the build): new test files only.
+export function protectProblem(rel, before, after, protect = true) {
   const f = String(rel || '')
   if (/^\.planning\//.test(f)) return `${f} is a plan file: the roadmap, the sprint and the plans change only through the engine`
+  if (protect === 'tests' && !isTestFile(f)) return `${f} isn't a test file: the test writer writes tests only (the builder writes the code after you)`
+  if (protect === 'tests' && before !== null) return `${f} is an existing test: the test writer never changes one; write the new tests in a new file`
   if (f === 'package.json' && before !== null && after !== null) {
     const a = parseJson(before)
     const b = parseJson(after)
