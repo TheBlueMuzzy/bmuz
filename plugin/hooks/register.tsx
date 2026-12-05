@@ -1666,6 +1666,10 @@ async function sayTool($: any, e: any) {
   if (sends && waiting && ids.includes(sends.answer) && !waiting.got && !creativeTurn && String(callSlots.sketch ?? '') === waiting.sketch) {
     return deny(`BMUZ engine: ${waiting.sketch} waits for ➤ Send to Claude: its values come first (the engine's own message brings them when the creative presses it; a paste of the copied values counts too). Nothing to ask now: end your turn.`)
   }
+  // (headless 2026-12-05: Haiku went from the values straight to the box) the values are said before "Did it answer?"
+  if (sends && waiting && waiting.got && !waiting.gotSaid && ids.includes(sends.answer) && !ids.includes(sends.got) && String(callSlots.sketch ?? '') === waiting.sketch) {
+    return deny(`BMUZ engine: say "${sends.got}" first (with {"sketch": "${waiting.sketch}"}): the creative sees the values BMUZ got before "Did it answer?".`)
+  }
   // (F235 task 5: an opening the engine already showed isn't said again)
   const again = ctx.state.shownOpening === step.id && step.opening ? ids.filter(id => step.opening.includes(id)) : []
   if (again.length) return deny(`BMUZ engine: ${again.map(id => `"${id}"`).join(', ')} was already shown to the creative with the step's message. Don't say it again: go on with the step's next line.`)
@@ -1674,7 +1678,12 @@ async function sayTool($: any, e: any) {
   if (step.opening && !opened && JSON.stringify(ids.slice(0, step.opening.length)) !== JSON.stringify(step.opening)) {
     return deny(`BMUZ engine: this step opens with ${JSON.stringify(step.opening.length === 1 ? step.opening[0] : step.opening)}: say that first (one ${E.SAY_TOOL} call).`)
   }
-  const slots = e.slots && typeof e.slots === 'object' && !Array.isArray(e.slots) ? e.slots : {}
+  let slots = e.slots && typeof e.slots === 'object' && !Array.isArray(e.slots) ? e.slots : {}
+  // (F241, headless 2026-12-05: Haiku wrote values of its own) the values in "Got your … values" are the engine's words
+  if (sends && waiting && waiting.got && ids.includes(sends.got)) {
+    slots = { ...slots, sketch: waiting.sketch, values: E.valuesWords(waiting.got) }
+    ctx.state = { ...ctx.state, sketchWait: { ...waiting, gotSaid: true } }
+  }
   // (F230 item 9a: a slot holding only a placeholder — "<to fill>" — is no answer: the line would be said unfilled)
   const hole = E.placeholderSlot(slots)
   if (hole) return deny(`BMUZ engine: {${hole.slot}} is a placeholder ("${hole.value}"): fill it from the game, then say the line.`)
@@ -1751,7 +1760,9 @@ async function sayTool($: any, e: any) {
       const old = turnSaid.lines.find(l => l.id === r.id)
       await journal($, { ev: 'line', step: step.id, line: r.id, kind: r.kind, text: r.text, ...(old && old.text !== r.text ? { replaced: old.text } : {}) })
       // (F241 task 5: with the row that handed it out, so the engine can show it there if it isn't written)
-      turnSaid.lines = [...turnSaid.lines.filter(l => l.id !== r.id), { id: r.id, text: r.text, ...(e.tool_use_id ? { at: String(e.tool_use_id) } : {}) }]
+      // (F241: each sketch's card is its own line to check — S03's card never stands in for S02's)
+      const tid = sends && r.id === sends.wait ? `${r.id}#${String(slots.sketch ?? '').trim()}` : r.id
+      turnSaid.lines = [...turnSaid.lines.filter(l => l.id !== tid), { id: tid, text: r.text, ...(e.tool_use_id ? { at: String(e.tool_use_id) } : {}) }]
     }
   }
   // (F241: "Did it answer?" asked: the sketch's wait is over)
@@ -1788,7 +1799,7 @@ async function sayTool($: any, e: any) {
     }
     await startSketchWait($, step, sketch)
     // (an auto test run presses Send itself, through the real listener: the page's POST stands in for the creative)
-    if (test) return { result: JSON.stringify({ say: text, then: `Auto run (test): ${await testPress($, sketch)}` }) }
+    if (test) return { result: JSON.stringify({ say: text, then: `Write exactly the "say" text first. Then (an auto test run: the engine pressed ➤ Send to Claude itself): ${await testPress($, sketch)}` }) }
     return { result: JSON.stringify({ say: text, then: `Write exactly the "say" text as your whole reply — nothing before or after it — and end your turn. BMUZ waits for ➤ Send to Claude on the sketch page: the engine's own message brings the values when the creative presses it (their typed message meanwhile comes with the engine's note).` }) }
   }
   if (kind === 'say' && E.isLongSay(text) && !ctx.auto) longSaid = true

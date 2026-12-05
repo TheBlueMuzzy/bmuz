@@ -3901,3 +3901,27 @@ test('F241 (B008): script words Claude Code summarised are shown by the engine o
   expect(s.prompts.filter(p => /not written word for word/.test(p))).toEqual([])
   expect(events(s.w).filter((j: any) => j.ev === 'said').pop()).toMatchObject({ shown: ['define.pitch'] })
 })
+
+// F241 (headless design-sketches 2026-12-05: Haiku skipped "Got your S02 values", wrote its own values for S01, and S02's
+// card replaced S01's in the turn's word check, so S01's card never reached the screen): the engine owns those words.
+test('F241: "Got your values" carries the engine\'s own words for the values, comes before "Did it answer?", and each sketch\'s card is checked on its own', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = sendWorld(on)
+  s.w.files['/proj/.planning/research/sketches/S03-x.html'] = '<html></html>'
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  await s.press('SENT {"sketch":"S02","values":{"now":{"Button size":81},"presets":[]}}')
+  // "Did it answer?" before "Got your values" is refused
+  const early: any = await $.tool.call({ tool: SAY, line: 'design.sketch.answered', slots: { sketch: 'S02' } } as any)
+  expect(refused(early)).toBe(true)
+  expect(why(early)).toMatch(/"design\.sketch\.got" first/)
+  // the values are the engine's words, whatever Claude put in the slot
+  const got: any = await $.tool.call({ tool: SAY, line: 'design.sketch.got', slots: { sketch: 'S02', values: 'speed: 3, size: 2' } } as any)
+  expect(said(got).say).toBe('Got your S02 values: Button size 81')
+  expect(refused(await $.tool.call({ tool: SAY, line: 'design.sketch.answered', slots: { sketch: 'S02' } } as any))).toBe(false)
+  // the next sketch's card in the same turn doesn't stand in for this one's
+  await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: { ...SEND_SLOTS, name: 'S03 X', file: '.planning/research/sketches/S03-x.html', sketch: 'S03' } } as any)
+  await $.turn.complete({ answer: 'Got your S02 values: Button size 81', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  const last = events(s.w).filter((j: any) => j.ev === 'said').pop()
+  expect(last.missing).toEqual(expect.arrayContaining(['design.sketch.played#S02', 'design.sketch.played#S03']))
+})
