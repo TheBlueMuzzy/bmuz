@@ -352,7 +352,7 @@ function dropSteps(state, drop) {
   const finished = state.finished.filter(id => !drop.has(id))
   const resultsBy = Object.fromEntries(Object.entries(state.resultsBy || {}).filter(([id]) => !drop.has(id)))
   const retries = Object.fromEntries(Object.entries(state.retries || {}).filter(([id]) => !drop.has(id)))
-  const out = { ...state, finished, resultsBy, retries, ask: null, boxes: [], opened: null, said: null, results: state.resultsBy ? mergeResults(finished, resultsBy) : state.results }
+  const out = { ...state, finished, resultsBy, retries, ask: null, sketchWait: null, boxes: [], opened: null, said: null, results: state.resultsBy ? mergeResults(finished, resultsBy) : state.results }
   // A skipped step taken off the finished list runs for real next time.
   if (state.skipped) out.skipped = state.skipped.filter(id => !drop.has(id))
   return out
@@ -1331,6 +1331,7 @@ export function finish(state, step, result) {
     retries,
     flow: null, // a finished flow's launch record (and a "late" mark) must not follow the next step
     ask: null, // nor a talk step's open free question, its script boxes or its opening mark (F232)
+    sketchWait: null, // (F241 review 3: nor a sketch waiting for ➤ Send to Claude)
     boxes: [],
     opened: null,
     said: null, // (the lines this step handed out, for its "must")
@@ -2049,6 +2050,11 @@ export function sentPrompt(sends, sketch, words, via = 'send') {
 // Beside a message the creative typed while a sketch waits (not its values): kept as a note, answered in one line.
 export function waitNote(sends, sketch) {
   return `BMUZ engine: ${sketch} is waiting for ➤ Send to Claude, and the creative typed this meanwhile. It is kept with the sketch as a note. Call ${SAY_TOOL} with {"line": "${sends.noted}", "slots": {"note": "<their note, in a few of their own words>"}}, write it as your whole reply, and end your turn: the wait goes on. (Only if they ask to move on from this sketch without values: say "${sends.answer}" for ${sketch} instead and ask its box. Something broken: the note beside this says what to do, then the wait goes on.)`
+}
+
+// (F241 review 8) Beside a paste of another sketch's copied values while one waits: they are that sketch's, not a note.
+export function otherSketchNote(other, waiting, kept) {
+  return `BMUZ engine: these are the values for ${other}, not ${waiting} (${waiting} is the sketch waiting for ➤ Send to Claude). ${kept ? `They're kept with ${other}.` : `There is no ${other} to keep them with, so they're dropped.`} Tell the creative that in one plain line, and end your turn: ${waiting} still waits.`
 }
 
 // ---- F241 task 5 (B008): the words Claude Code summarised ----

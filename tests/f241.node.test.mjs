@@ -60,6 +60,8 @@ test('task 2: the listener says where it is (send.js for the page, send.json for
   try {
     const page = sendJs(dir)
     assert.equal(page.port, l.port)
+    // (review 7: the motor keeps the token of the listener it started, from its LISTEN line)
+    assert.equal(JSON.parse(l.lines.find(x => x.startsWith('LISTEN ')).slice(7)).token, page.token)
     assert.match(page.token, /^[0-9a-f]{32}$/)
     const rec = JSON.parse(readFileSync(join(dir, '.bmuz', 'send.json'), 'utf8'))
     assert.equal(rec.port, l.port)
@@ -213,4 +215,14 @@ test('task 5: the lines not written as text are grouped by the tool row that han
   assert.deepEqual(r.rows, { toolu_1: 'That is a bug.', toolu_2: `Got your S02 values: x${NL}${NL}Again.` })
   assert.deepEqual(r.refuse.map(l => l.id), ['any.x'])
   assert.deepEqual(E.engineShows([]), { rows: {}, refuse: [] })
+})
+
+// ---- F241 review fixes (2026-12-05) ----
+test('review 3: a step that ends, or is undone, takes its sketch wait with it (no stale wait comes back)', () => {
+  const p = { id: 'x', version: 1, steps: [{ id: 'a', kind: 'talk', needs: [], tools: [], craft: 'craft/x.md' }, { id: 'b', kind: 'talk', needs: ['a'], tools: [], craft: 'craft/x.md' }] }
+  const waiting = { pipeline: 'x', current: 'a', status: 'working', results: {}, retries: {}, finished: [], startedAt: 1, sketchWait: { step: 'a', sketch: 'S02', notes: [], got: null } }
+  assert.equal(E.finish(waiting, p.steps[0], {}).sketchWait, null)
+  const done = { ...E.finish(waiting, p.steps[0], {}), sketchWait: { step: 'a', sketch: 'S02', notes: [], got: null } }
+  const undone = E.undoTo(p, done, 'a')
+  assert.equal((undone.state || undone).sketchWait, null)
 })

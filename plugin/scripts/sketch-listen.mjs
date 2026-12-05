@@ -5,7 +5,7 @@
 //   .bmuz/send.json   { port, token, pid, at }: the next listener takes this port over (one port per project)
 //   .bmuz/send.js     window.BMUZ_SEND = { port, token }: the sketch page loads it at the press, so it knows where to send
 // It reads .bmuz/send-wait.json ({ sketch }, written by the motor) at each press: only the sketch that waits is taken.
-// Stdout, one line each: LISTEN {"port"} once it listens · SENT {"sketch", "values"} for a press BMUZ takes.
+// Stdout, one line each: LISTEN {"port", "token"} once it listens · SENT {"sketch", "values"} for a press BMUZ takes.
 // The page is a file:// page, so its origin is "null": CORS answers * and allows private-network access (Chrome asks
 // before a public or file page may reach 127.0.0.1); the token in send.js keeps any other page out.
 import http from 'node:http'
@@ -93,4 +93,5 @@ const port = server.address().port
 mkdirSync(bmuz, { recursive: true })
 writeFileSync(RECORD, JSON.stringify({ port, token, pid: process.pid, at: new Date().toISOString() }, null, 2) + '\n')
 writeFileSync(PAGE, `// BMUZ Send to Claude (F241): where the sketch page sends its values. Written by sketch-listen.mjs; gone when it stops.\nwindow.BMUZ_SEND = ${JSON.stringify({ port, token })};\n`)
-process.stdout.write(`LISTEN ${JSON.stringify({ port })}\n`)
+// (the token too: the motor stops this listener with it, never a newer one another window started — F241 review 7)
+process.stdout.write(`LISTEN ${JSON.stringify({ port, token })}\n`)

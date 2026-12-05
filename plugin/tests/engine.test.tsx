@@ -3785,7 +3785,7 @@ function sendWorld(on: any) {
   const live = { ended: false, wake: null as null | (() => void) }
   on('process.spawn', async function* (_: any, e: any) {
     spawned.push([...e.argv])
-    yield { stream: 'stdout', text: 'LISTEN {"port":51234}' + String.fromCharCode(10) }
+    yield { stream: 'stdout', text: 'LISTEN {"port":51234,"token":"own"}' + String.fromCharCode(10) }
     while (!live.ended) {
       if (!feed.length) await new Promise<void>(r => { live.wake = r })
       while (feed.length) yield { stream: 'stdout', text: feed.shift()! }
@@ -3795,13 +3795,17 @@ function sendWorld(on: any) {
   const settle = () => new Promise(r => setTimeout(r, 30))
   const press = async (line: string) => { feed.push(line + String.fromCharCode(10)); live.wake?.(); await settle() }
   const fetched: string[] = []
+  const bodies: string[] = []
   on('http.fetch', (_: any, e: any) => {
     fetched.push(String(e.url))
-    if (/\/quit$/.test(String(e.url))) { live.ended = true; live.wake?.() }
+    bodies.push(`${e.url} ${JSON.stringify(e)}`)
+    // (the listener this world spawned is the one on 51234; a /quit to it ends it)
+    if (String(e.url) === 'http://127.0.0.1:51234/quit') { live.ended = true; live.wake?.() }
     return { value: { status: 200, ok: true, headers: {}, text: '{"ok":true}' } }
   })
-  s.w.files['/proj/.bmuz/send.json'] = JSON.stringify({ port: 51234, token: 'abc' })
-  return { ...s, spawned, press, fetched, settle }
+  // (an older listener's record, from before this session)
+  s.w.files['/proj/.bmuz/send.json'] = JSON.stringify({ port: 40001, token: 'old' })
+  return { ...s, spawned, press, fetched, bodies, settle }
 }
 const SEND_SLOTS = { name: 'S02 Action picker', question: 'Is picking quick?', file: '.planning/research/sketches/S02-action-picker.html', knobs: 'Button size and Picker position', sketch: 'S02' }
 
@@ -3883,14 +3887,21 @@ test('F241 (B008): script words Claude Code summarised are shown by the engine o
   const r: any = await $.tool.call({ tool: SAY, line: ['define.pitch', 'define.pitch.how'], tool_use_id: 'toolu_say' } as any)
   expect(refused(r)).toBe(false)
   const box = boxOf(r)
+  // (review 2a) Claude Code drew a "· summary" row this turn: that is what summarised the words
+  const sum = await $.ui.mount({ plugin: 'bmuz', surface: 'terminal', component: 'AssistantMessage', props: { text: 'The pitch is ready for you.', isFirstOfReply: true, isSummary: true } } as any)
+  await sum.unmount()
   const asked: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: box.question, header: box.header, multiSelect: false, options: box.options }] } as any)
   expect(refused(asked)).toBe(false)
   const words = said(r).say
-  expect(events(s.w).find((j: any) => j.ev === 'shown')).toMatchObject({ step: 'ask', by: 'engine', lines: ['define.pitch'], row: 'toolu_say' })
+  // (review 2b) handed to the row now; "shown" only once the row really drew them
+  expect(events(s.w).find((j: any) => j.ev === 'show.pending')).toMatchObject({ step: 'ask', lines: ['define.pitch'], row: 'toolu_say' })
+  expect(events(s.w).some((j: any) => j.ev === 'shown')).toBe(false)
   // the say row draws the words as a reply would (Markdown), never a summary
   const ui = await $.ui.mount({ plugin: 'bmuz', surface: 'terminal', component: 'ToolUse', props: { tool_use_id: 'toolu_say', tool: SAY, input: {}, isRunning: false, isErrored: false, isInterrupted: false, output: r.result } } as any)
   expect((await ui.findAll({ type: 'Markdown' })).map((m: any) => m.props.text)).toEqual([words])
   await ui.unmount()
+  await new Promise(res => setTimeout(res, 30))
+  expect(events(s.w).find((j: any) => j.ev === 'shown')).toMatchObject({ step: 'ask', by: 'engine', lines: ['define.pitch'], row: 'toolu_say' })
   // another say row stays the dim label
   const other = await $.ui.mount({ plugin: 'bmuz', surface: 'terminal', component: 'ToolUse', props: { tool_use_id: 'toolu_x', tool: SAY, input: {}, isRunning: false, isErrored: false, isInterrupted: false, output: r.result } } as any)
   expect((await other.findAll({ type: 'Text' })).map((t: any) => t.text)).toEqual(['BMUZ · script line'])
@@ -3924,4 +3935,150 @@ test('F241: "Got your values" carries the engine\'s own words for the values, co
   await $.turn.complete({ answer: 'Got your S02 values: Button size 81', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
   const last = events(s.w).filter((j: any) => j.ev === 'said').pop()
   expect(last.missing).toEqual(expect.arrayContaining(['design.sketch.played#S02', 'design.sketch.played#S03']))
+})
+
+// ---- F241 review fixes (2026-12-05) ----
+test('F241 review 2a: with no "· summary" row this turn, unwritten words still refuse the box, as before', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('session.messages', () => ({ value: [{ role: 'user', text: 'go' }] }))
+  const s = sayWorld(on)
+  await start($, true)
+  const r: any = await $.tool.call({ tool: SAY, line: ['define.pitch', 'define.pitch.how'], tool_use_id: 'toolu_say' } as any)
+  const box = boxOf(r)
+  const asked: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: box.question, header: box.header, multiSelect: false, options: box.options }] } as any)
+  expect(refused(asked)).toBe(true)
+  expect(why(asked)).toMatch(/write the script's words first/)
+  expect(events(s.w).some((j: any) => j.ev === 'show.pending' || j.ev === 'shown')).toBe(false)
+})
+
+test('F241 review 2b: words handed to a row that never drew them are not "shown": the turn\'s end asks for them', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('session.messages', () => ({ value: [{ role: 'user', text: 'go' }] }))
+  on('tool.call', { tool: 'AskUserQuestion' }, () => ({ result: 'User has answered your questions: "How\'s that?"="Keep it"' }))
+  const s = sayWorld(on)
+  await start($, true)
+  const r: any = await $.tool.call({ tool: SAY, line: ['define.pitch', 'define.pitch.how'], tool_use_id: 'toolu_say' } as any)
+  const box = boxOf(r)
+  const sum = await $.ui.mount({ plugin: 'bmuz', surface: 'terminal', component: 'AssistantMessage', props: { text: 'x', isFirstOfReply: true, isSummary: true } } as any)
+  await sum.unmount()
+  expect(refused(await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: box.question, header: box.header, multiSelect: false, options: box.options }] } as any))).toBe(false)
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  expect(events(s.w).filter((j: any) => j.ev === 'said').pop()).toMatchObject({ missing: ['define.pitch'] })
+})
+
+test('F241 review 1: "Did it answer?" needs the waiting sketch (matched as the card is) with its values in; it never clears another sketch\'s wait', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = sendWorld(on)
+  await start($, true)
+  const ask = (sketch: any) => $.tool.call({ tool: SAY, line: 'design.sketch.answered', slots: { sketch } } as any)
+  // nothing waits at all
+  expect(refused(await ask('S02'))).toBe(true)
+  await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  // the creative's own message (now a note) doesn't let it through without values
+  await $.prompt.submit({ text: 'skip this one please' } as any)
+  expect(refused(await ask('S02'))).toBe(true)
+  await s.press('SENT {"sketch":"S02","values":{"now":{"Speed":1},"presets":[]}}')
+  await $.tool.call({ tool: SAY, line: 'design.sketch.got', slots: { sketch: 'S02' } } as any)
+  // another sketch, or a loose spelling of no sketch, never asks it (or clears S02's wait)
+  expect(refused(await ask('S03'))).toBe(true)
+  expect(refused(await ask(''))).toBe(true)
+  expect(JSON.parse(s.w.files['/proj/.bmuz/state.json']).sketchWait).toMatchObject({ sketch: 'S02' })
+  // matched as the card is (trimmed)
+  expect(refused(await ask(' S02 '))).toBe(false)
+  expect(JSON.parse(s.w.files['/proj/.bmuz/state.json']).sketchWait).toBe(null)
+})
+
+test('F241 review 3: the step ending mid-wait empties send-wait.json (a late press is turned away)', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = sendWorld(on)
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  expect(JSON.parse(s.w.files['/proj/.bmuz/send-wait.json'])).toEqual({ sketch: 'S02' })
+  await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no' } } as any)
+  await turn($, 't1')
+  expect(JSON.parse(s.w.files['/proj/.bmuz/send-wait.json'])).toEqual({})
+  expect(JSON.parse(s.w.files['/proj/.bmuz/state.json']).sketchWait ?? null).toBe(null)
+})
+
+test('F241 review 4: the next card is refused while a sketch waits without values; the same card again keeps the values', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = sendWorld(on)
+  s.w.files['/proj/.planning/research/sketches/S03-x.html'] = '<html></html>'
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  const next: any = await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: { ...SEND_SLOTS, name: 'S03 X', file: '.planning/research/sketches/S03-x.html', sketch: 'S03' } } as any)
+  expect(refused(next)).toBe(true)
+  expect(why(next)).toMatch(/S02 still waits for ➤ Send to Claude/)
+  await s.press('SENT {"sketch":"S02","values":{"now":{"Speed":1},"presets":[]}}')
+  await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  expect(JSON.parse(s.w.files['/proj/.bmuz/state.json']).sketchWait.got).toEqual({ now: { Speed: 1 }, presets: [] })
+})
+
+test('F241 review 5: a listener that dies while a sketch waits is started again (at most 3 times)', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = sayWorld(on)
+  s.w.files.SCRIPT = SCRIPT + String.fromCharCode(10) + SEND_SCRIPT
+  const p = JSON.parse(s.w.files.PIPELINE)
+  p.steps[0].lines = [...p.steps[0].lines, 'design.sketch.played', 'design.sketch.noted', 'design.sketch.got', 'design.sketch.answered']
+  p.steps[0].sends = { wait: 'design.sketch.played', noted: 'design.sketch.noted', got: 'design.sketch.got', answer: 'design.sketch.answered' }
+  s.w.files.PIPELINE = JSON.stringify(p)
+  s.w.files['/proj/.planning/research/sketches/S02-action-picker.html'] = '<html></html>'
+  let spawns = 0
+  on('process.spawn', async function* () { spawns += 1; yield { stream: 'stdout', text: 'LISTEN {"port":5000,"token":"t"}' + String.fromCharCode(10) }; return { value: { code: 1, signal: null } } })
+  on('http.fetch', () => ({ value: { status: 200, ok: true, headers: {}, text: '{}' } }))
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  await new Promise(res => setTimeout(res, 150))
+  expect(spawns).toBe(4)
+  expect(events(s.w).filter((j: any) => j.ev === 'send.restart')).toHaveLength(3)
+})
+
+test('F241 review 6: the latest press or paste wins until "Did it answer?" is asked, and "Got your values" is said again', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = sendWorld(on)
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  await s.press('SENT {"sketch":"S02","values":{"now":{"Speed":1},"presets":[]}}')
+  expect(said(await $.tool.call({ tool: SAY, line: 'design.sketch.got', slots: { sketch: 'S02' } } as any)).say).toBe('Got your S02 values: Speed 1')
+  // still waiting for presses until it's asked
+  expect(JSON.parse(s.w.files['/proj/.bmuz/send-wait.json'])).toEqual({ sketch: 'S02' })
+  await s.press('SENT {"sketch":"S02","values":{"now":{"Speed":2},"presets":[]}}')
+  expect(s.prompts[s.prompts.length - 1]).toMatch(/"values": "Speed 2"/)
+  expect(refused(await $.tool.call({ tool: SAY, line: 'design.sketch.answered', slots: { sketch: 'S02' } } as any))).toBe(true)
+  // a paste counts too
+  await $.prompt.submit({ text: 'S02: Action picker' + String.fromCharCode(10) + JSON.stringify({ now: { Speed: 3 }, presets: [] }) } as any)
+  expect(s.prompts[s.prompts.length - 1]).toMatch(/"values": "Speed 3"/)
+  expect(said(await $.tool.call({ tool: SAY, line: 'design.sketch.got', slots: { sketch: 'S02' } } as any)).say).toBe('Got your S02 values: Speed 3')
+  expect(refused(await $.tool.call({ tool: SAY, line: 'design.sketch.answered', slots: { sketch: 'S02' } } as any))).toBe(false)
+})
+
+test('F241 review 7: the engine stops only the listener it started (its own port and token); an orphan is stopped at session start when nothing waits', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = sendWorld(on)
+  const bodies = s.bodies
+  s.w.files['/proj/.bmuz/send.json'] = JSON.stringify({ port: 40000, token: 'orphan' })
+  await start($, true)
+  await s.settle()
+  expect(bodies.some(b => b.startsWith('http://127.0.0.1:40000/quit') && b.includes('orphan'))).toBe(true)
+  await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  await s.settle()
+  // another window's listener took over send.json meanwhile
+  s.w.files['/proj/.bmuz/send.json'] = JSON.stringify({ port: 59999, token: 'other' })
+  bodies.length = 0
+  await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no' } } as any)
+  await turn($, 't1')
+  expect(bodies.some(b => b.startsWith('http://127.0.0.1:59999'))).toBe(false)
+  expect(bodies.some(b => b.startsWith('http://127.0.0.1:51234/quit') && /token[^a-z]+own[^a-z]/.test(b))).toBe(true)
+})
+
+test('F241 review 8: a paste of another sketch\'s values is not a note: it is said to be that sketch\'s, and kept with it', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = sendWorld(on)
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  await $.prompt.submit({ text: 'S01: Weather' + String.fromCharCode(10) + JSON.stringify({ now: { Speed: 9 }, presets: [] }) } as any)
+  expect(s.prompts[s.prompts.length - 1]).toMatch(/values for S01, not S02/)
+  expect(events(s.w).some((j: any) => j.ev === 'sketch.note')).toBe(false)
+  expect(s.w.runs.some(a => a[2] === 'sketch-keep' && a[3] === 'S01' && a[4] === 'values')).toBe(true)
+  expect(JSON.parse(s.w.files['/proj/.bmuz/state.json']).sketchWait).toMatchObject({ sketch: 'S02', got: null })
 })
