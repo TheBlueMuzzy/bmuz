@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 6 (P0 0 · P1 2 · P2 2 · P3 2)
+Open: 7 (P0 0 · P1 3 · P2 2 · P3 2)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -41,5 +41,11 @@ Test sessions get the BMUZ checkup reminder
 Steps: 1. The BMUZ checkup is due on this PC (session start says so) 2. npm run check:headless (ideate-garden) · Expected: A test session starts clean, so BMUZ opens with its welcome · Actual: The session-start hook adds the checkup reminder to every headless session too; haiku then opens with "Starting BMUZ… the BMUZ checkup is due" instead of "Welcome to BMUZ", and the ideate opening check fails (3 runs of 3 on 2026-12-01) · How often: every time the checkup is due
 Evidence: ~/Documents/dev/.scratch/bmuz-garden-ideate/run-output.txt line 1; found while moving the Claude Code pin to 2.1.333
 <!-- /bmuz bug:b006 -->
+
+### B007 · P1 · open · found 2026-12-05 in Sirius Smugglers, Design · 1 of 10 · Sketches, Round 1
+<!-- bmuz bug:b007 · eb0ea09a -->
+Sketch "Played?" box can't take pasted values
+Steps: 1. Design, Sketches round 1: open a sketch and press "Copy values for Claude" 2. The "Played S02?" box appears with: Here are my values / I played it / Not yet 3. Try to paste the values into the box's typed answer with Ctrl+V or Alt+V · Expected: One step: a place to paste the copied values straight in. The question is really "what values do you like? share them". Picking an option shouldn't take an extra round trip. · Actual: The values can't be pasted into the box (Ctrl+V and Alt+V do nothing). "Here are my values" takes two steps, "I played it" is useless because the step is about sharing values, and "Not yet" just leads to being asked to play it again. In the creative's words: "this structure is bad and doesn't follow the intent of the function... this entire question format and function is a disaster." · How often: every time
+<!-- /bmuz bug:b007 -->
 
 ## Fixed (newest first)
