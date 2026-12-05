@@ -1,0 +1,56 @@
+<!-- bmuz send (F241): "➤ Send to Claude", beside "Copy values for Claude". Keep as is. -->
+<style>
+  #bSend { display: block; margin-top: 8px; width: 100%; min-height: 32px; padding: 0 12px; font-size: 13px; border-radius: 10px; }
+  #bSendSay { margin: 6px 0 2px; font-size: 12px; line-height: 1.35; color: var(--dim, #94a3b8); }
+  #bSendSay:empty { display: none; }
+</style>
+<script>
+(() => {
+  // Where BMUZ says it listens: written while a sketch waits, gone when the step ends.
+  const SEND_JS = '{{SEND_JS}}';
+  const copy = document.getElementById('bCopy');
+  if (!copy) return;
+  const button = document.createElement('button');
+  button.id = 'bSend';
+  button.textContent = '➤ Send to Claude';
+  const say = document.createElement('div');
+  say.id = 'bSendSay';
+  copy.after(button, say);
+  const show = text => { say.textContent = text; };
+  // The same values "Copy values for Claude" copies: the knobs now, and the saved presets.
+  const values = () => {
+    const now = window.sketch && window.sketch.readKnobs ? window.sketch.readKnobs() : {};
+    let presets = [];
+    try { presets = JSON.parse(localStorage.getItem('sketch-presets:' + location.pathname.split('/').pop())) || []; } catch (e) {}
+    return { now, presets };
+  };
+  const where = () => new Promise(done => {
+    window.BMUZ_SEND = undefined;
+    const s = document.createElement('script');
+    s.src = SEND_JS + '?t=' + Date.now();
+    s.onload = () => { s.remove(); done(window.BMUZ_SEND || null); };
+    s.onerror = () => { s.remove(); done(null); };
+    document.head.appendChild(s);
+  });
+  button.onclick = async () => {
+    button.disabled = true;
+    show('Sending…');
+    try {
+      const at = await where();
+      if (!at) { show("✘ not sent: BMUZ isn't waiting for a sketch right now. Copy values for Claude and paste them in the chat."); return; }
+      const sketch = (document.title.match(/^(S\d{2,})\b/) || [])[1] || '';
+      const r = await fetch('http://127.0.0.1:' + at.port + '/send', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token: at.token, sketch, values: values() }),
+      });
+      const j = await r.json().catch(() => ({}));
+      show(r.ok && j.ok ? '✔ Sent — go back to the chat' : '✘ not sent: ' + (j.why || 'BMUZ answered ' + r.status));
+    } catch (e) {
+      show("✘ not sent: BMUZ isn't listening (is the chat still open?). Copy values for Claude still works.");
+    } finally {
+      button.disabled = false;
+    }
+  };
+})();
+</script>
+<!-- /bmuz send -->

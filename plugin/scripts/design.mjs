@@ -4,6 +4,9 @@
 //                                        a numbers question gets a simulation file instead; the list in sketches.json
 //   node design.mjs sketches-check       the sketch flow really built them (each page changed from the starter and
 //                                        still has "Copy values for Claude"; each simulation file there)
+//   node design.mjs send-kit <page>      (F241) a sketch page made before F241 gets the "➤ Send to Claude" kit
+//   node design.mjs sketch-keep <id> note|values <text>
+//                                        (F241) a note or the values, kept with the sketch in sketches.json
 //   node design.mjs sims                 runs each simulation (node, 60 s at most) and keeps what it printed
 //   node design.mjs gdd <step> <level> [<n>=<level> …]
 //                                        a step's result into the GDD, a chapter at its own level where named
@@ -19,7 +22,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import * as E from '../hooks/engine.js'
 import * as G from './gdd.mjs'
@@ -67,7 +70,7 @@ export function sketchPrep(dir, plan, starter = STARTER) {
         const page = readFileSync(starter, 'utf8')
           .replace(/<title>[^<]*<\/title>/, `<title>${esc(id)}: ${esc(s.name)}</title>`)
           .replace(/<meta name="description" content="[^"]*">/, `<meta name="description" content="${esc(s.question || s.name)}">`)
-        write(dir, s.file, page)
+        write(dir, s.file, addSendKit(page, s.file))
       }
       s.starterPrint = fp(G.readFileIn(dir, s.file))
     }
@@ -77,6 +80,30 @@ export function sketchPrep(dir, plan, starter = STARTER) {
   write(dir, MANIFEST, JSON.stringify(out, null, 2) + '\n')
   G.writePage(dir)
   return out
+}
+
+// F241: "➤ Send to Claude" beside "Copy values for Claude" (plugin/templates/sketch-send.html), put in before </body>.
+// fileRel: the page's path from the project folder, so the kit finds .bmuz/send.js from where the page is. Once only.
+export const SEND_MARK = '<!-- bmuz send (F241)'
+export const SEND_KIT = join(here, '..', 'templates', 'sketch-send.html')
+export function addSendKit(html, fileRel) {
+  if (String(html).includes(SEND_MARK)) return html
+  const up = posix.relative(posix.dirname(String(fileRel).split(String.fromCharCode(92)).join('/')), '.bmuz/send.js')
+  const kit = readFileSync(SEND_KIT, 'utf8').replace('{{SEND_JS}}', up)
+  const at = String(html).lastIndexOf('</body>')
+  return at < 0 ? `${html}${kit}` : `${html.slice(0, at)}${kit}${html.slice(at)}`
+}
+
+// F241: what the creative said about a sketch while it waited (a note), and the values they sent, kept with it.
+export function sketchKeep(dir, id, what, text) {
+  const m = readJson(dir, MANIFEST)
+  const s = m && (m.sketches || []).find(x => x.id === id)
+  if (!s) throw new Error(`there is no sketch ${id} in ${MANIFEST}`)
+  if (what === 'note') s.notes = [...(Array.isArray(s.notes) ? s.notes : []), clean(text).slice(0, 2000)]
+  else if (what === 'values') s.values = JSON.parse(text)
+  else throw new Error('keep a "note" or "values"')
+  write(dir, MANIFEST, JSON.stringify(m, null, 2) + '\n')
+  return s
 }
 
 export function sketchesCheck(dir) {
@@ -89,6 +116,7 @@ export function sketchesCheck(dir) {
     if (!text) { problems.push(`${s.id} ${s.name}: ${path} is missing`); continue }
     if (fp(text) === s.starterPrint) problems.push(`${s.id} ${s.name}: ${path} is still the starter (nothing built yet)`)
     if (!s.numbers && !text.includes('Copy values for Claude')) problems.push(`${s.id} ${s.name}: the "Copy values for Claude" button is gone`)
+    if (!s.numbers && !text.includes(SEND_MARK)) problems.push(`${s.id} ${s.name}: the "➤ Send to Claude" button is gone`)
     if (!s.numbers && /<title>S1: Sketch name<\/title>/.test(text)) problems.push(`${s.id} ${s.name}: the title is still the starter's`)
   }
   return problems
@@ -319,6 +347,17 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       const p = sketchesCheck(dir)
       if (p.length) { console.log(`✘ the sketches aren't built yet: ${p.join('; ')}`); process.exit(1) }
       console.log('✔ every sketch on the list is built')
+    } else if (mode === 'send-kit') {
+      const rel = rest[0] || ''
+      const text = G.readFileIn(dir, rel)
+      if (!text) throw new Error(`there is no page ${rel}`)
+      const out = addSendKit(text, rel)
+      if (out !== text) write(dir, rel, out)
+      console.log(out === text ? `✔ ${rel} has the Send button already` : `✔ ${rel}: the Send button added`)
+    } else if (mode === 'sketch-keep') {
+      const [id, what, ...words] = rest
+      sketchKeep(dir, id, what, words.join(' '))
+      console.log(`✔ ${id}: ${what} kept`)
     } else if (mode === 'sims') {
       const r = runSims(dir)
       console.log(`✔ ${r.ran} simulations run${r.ran ? `: ${r.sketches.filter(s => s.numbers).map(s => `${s.id} ${s.result.error ? `didn't run (${s.result.error})` : s.result.found}`).join(' · ')}` : ''}`)
@@ -341,7 +380,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       approved(dir)
       console.log(`✔ ${G.GDD}: the blueprint approved (Decisions, Changes)`)
     } else {
-      throw new Error('use: node design.mjs sketch-prep | sketches-check | sims | gdd <step> <level> [n=level] | tdd-start | plan-write | review-show | approved')
+      throw new Error('use: node design.mjs sketch-prep | sketches-check | send-kit <page> | sketch-keep <id> note|values <text> | sims | gdd <step> <level> [n=level] | tdd-start | plan-write | review-show | approved')
     }
   } catch (err) {
     console.log(`✘ ${String(err && err.message ? err.message : err).slice(0, 300)}`)
