@@ -4082,3 +4082,13 @@ test('F241 review 8: a paste of another sketch\'s values is not a note: it is sa
   expect(s.w.runs.some(a => a[2] === 'sketch-keep' && a[3] === 'S01' && a[4] === 'values')).toBe(true)
   expect(JSON.parse(s.w.files['/proj/.bmuz/state.json']).sketchWait).toMatchObject({ sketch: 'S02', got: null })
 })
+
+test('F241: the step\'s hand-back carries the values really sent, whatever Claude wrote in it', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = sendWorld(on)
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  await s.press('SENT {"sketch":"S02","values":{"now":{"Speed":4},"presets":[]}}')
+  await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no', answers: [{ id: 'S02', answer: 'yes', values: 'speed: 3, size: 2' }] } } as any)
+  expect(events(s.w).find((j: any) => j.ev === 'step.done').result.answers).toEqual([{ id: 'S02', answer: 'yes', values: 'Speed 4' }])
+})

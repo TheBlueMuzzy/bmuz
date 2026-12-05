@@ -245,7 +245,7 @@ async function sketchSent($: any, got: any, via: 'send' | 'paste') {
     await journal($, { ev: 'sketch.sent', sketch: got && got.sketch, via, ignored: true })
     return null
   }
-  ctx.state = { ...ctx.state, sketchWait: { ...w, got: got.values, gotSaid: false } }
+  ctx.state = { ...ctx.state, sketchWait: { ...w, got: got.values, gotSaid: false }, sketchValues: { ...(ctx.state.sketchValues || {}), [w.sketch]: got.values } }
   await save($)
   await journal($, { ev: 'sketch.sent', step: w.step, sketch: w.sketch, via, values: got.values, ...(w.got ? { replaced: true } : {}) })
   await markActive($)
@@ -1558,6 +1558,8 @@ async function stepDone($: any, e: any) {
   const step = E.stepById(ctx.pipeline, ctx.state.current)
   // ("wrap": the creative chose to wrap up; it is an instruction to the engine, not a result)
   const { asks, card, wrap, ...result } = e.result && typeof e.result === 'object' ? e.result : ({} as any)
+  // (F241: a "sends" step's values are the ones really sent, kept by the engine, never Claude's own words for them)
+  if (step && step.sends && Array.isArray(result.answers)) result.answers = E.ownValues(result.answers, ctx.state.sketchValues || {})
   await addQuestions($, step.id, asks)
   // A hand-off step without a good card is not done, the same as a failed done-check (retries, then BLOCKED).
   // The lists are read before anything is settled, so a damaged one refuses the call with nothing half done.

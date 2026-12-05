@@ -226,3 +226,14 @@ test('review 3: a step that ends, or is undone, takes its sketch wait with it (n
   const undone = E.undoTo(p, done, 'a')
   assert.equal((undone.state || undone).sketchWait, null)
 })
+
+// (headless 2026-12-05, after the review: the lines said "test 1", but Haiku handed back "speed: 3, size: 2")
+test('the hand-back\'s values are the ones really sent (or none), never Claude\'s own', () => {
+  const answers = [{ id: 'S01', answer: 'yes', values: 'speed: 3, size: 2' }, { id: 'S02', answer: 'yes', values: 'made up' }, { id: 'S03', answer: 'simulated' }]
+  assert.deepEqual(E.ownValues(answers, { S01: { now: { test: 1 }, presets: [] } }), [
+    { id: 'S01', answer: 'yes', values: 'test 1' },
+    { id: 'S02', answer: 'yes', values: '' },
+    { id: 'S03', answer: 'simulated', values: '' },
+  ])
+  assert.equal(E.ownValues('not a list', {}), 'not a list')
+})
