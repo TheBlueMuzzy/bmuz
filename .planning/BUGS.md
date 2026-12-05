@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 8 (P0 0 · P1 4 · P2 2 · P3 2)
+Open: 9 (P0 0 · P1 4 · P2 2 · P3 3)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -53,5 +53,11 @@ Steps: 1. Design, Sketches round 1: open a sketch and press "Copy values for Cla
 Card and engine notes show only as a summary line, never word for word
 Steps: 1. Design, Sketches round 1: report something about the sketch so a bug gets logged 2. The engine wants bug.engine and the S02 card written word for word, then the Played S02? box · Expected: The bug note and the card (Done / Try it / Your to-do) are on screen word for word, right above the box · Actual: Claude called the box without writing the words, so the engine refused it and the words showed up only inside the red error. The next try showed one paraphrased line marked "· summary" and then the box. The transcript has no text from Claude after 19:08, so either the words were never written or Claude Code 2.1.334 shows only a summary of them. Not proven first-hand which one · How often: seen once (2026-12-05 19:18, session fdfd0d6e)
 <!-- /bmuz bug:b008 -->
+
+### B009 · P3 · open · found 2026-12-05
+<!-- bmuz bug:b009 · c6a696af -->
+Decision journal line can take its step from the payload
+Steps: 1. Record a decision whose payload carries its own step field 2. Read the decision line in .bmuz/journal.jsonl · Expected: The decision line names the step BMUZ was on · Actual: register.tsx:1993 writes step and then spreads payload after it, so a step in the payload overwrites the current step (TypeScript flags TS2783). Found by the editor during F241, from commit 0691e3cd; not seen going wrong live · How often: not seen live
+<!-- /bmuz bug:b009 -->
 
 ## Fixed (newest first)
