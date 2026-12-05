@@ -209,8 +209,8 @@ test('task 4: a paste from "Copy values for Claude" counts as the values; anythi
 // ---- task 5 (B008): words Claude Code summarised are shown by the engine itself, on the say call's own row ----
 test('task 5: the lines not written as text are grouped by the tool row that handed them out; lines with no row are refused as before', () => {
   const lines = [{ id: 'bug.engine', text: 'That is a bug.', at: 'toolu_1' }, { id: 'design.sketch.got', text: 'Got your S02 values: x', at: 'toolu_2' }, { id: 'design.sketch.got#2', text: 'Again.', at: 'toolu_2' }, { id: 'any.x', text: 'From a message.' }]
-  const r = E.engineShows(lines, lines.slice(0, 3).concat(lines[3]))
+  const r = E.engineShows(lines)
   assert.deepEqual(r.rows, { toolu_1: 'That is a bug.', toolu_2: `Got your S02 values: x${NL}${NL}Again.` })
   assert.deepEqual(r.refuse.map(l => l.id), ['any.x'])
-  assert.deepEqual(E.engineShows(lines, []), { rows: {}, refuse: [] })
+  assert.deepEqual(E.engineShows([]), { rows: {}, refuse: [] })
 })

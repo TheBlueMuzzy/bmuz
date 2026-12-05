@@ -3763,3 +3763,141 @@ test('F236 task 3: "follows" pairs by the slots both lines share — sketch by s
   expect(why(wrong)).toMatch(/comes only after "design\.sketch\.played" is answered/)
   expect(refused(await say('design.sketch.answered', { sketch: 'S02' }))).toBe(false)
 })
+
+// ---- F241: Send to Claude (B007) and the engine's own words on the say row (B008) ----
+const SEND_SCRIPT = [
+  '## design.sketch.played · say · added', 'done: **{name}** is ready. It answers: {question}', 'try: {file}', 'todo: Try moving: {knobs}. When it feels right, press ➤ Send to Claude. Want to tell me something first? Just type it here any time.', '',
+  '## design.sketch.noted · say · added', 'Noted: {note}. Still waiting for ➤ Send to Claude.', '',
+  '## design.sketch.got · say · added', 'Got your {sketch} values: {values}', '',
+  '## design.sketch.answered · box · added', '? Did {sketch} answer its question?', 'header: Answered?', '- Yes, keep these values', "- Partly — next, tell me what's off", "- No, it didn't answer it", '- Something to add — next, type it', '',
+].join(String.fromCharCode(10))
+function sendWorld(on: any) {
+  const s = sayWorld(on)
+  s.w.files.SCRIPT = SCRIPT + String.fromCharCode(10) + SEND_SCRIPT
+  const p = JSON.parse(s.w.files.PIPELINE)
+  p.steps[0].lines = [...p.steps[0].lines, 'design.sketch.played', 'design.sketch.noted', 'design.sketch.got', 'design.sketch.answered']
+  p.steps[0].sends = { wait: 'design.sketch.played', noted: 'design.sketch.noted', got: 'design.sketch.got', answer: 'design.sketch.answered' }
+  s.w.files.PIPELINE = JSON.stringify(p)
+  s.w.files['/proj/.planning/research/sketches/S02-action-picker.html'] = '<html></html>'
+  // the listener: started with $.process.spawn; what it prints is fed by the test (press)
+  const spawned: string[][] = []
+  const feed: string[] = []
+  const live = { ended: false, wake: null as null | (() => void) }
+  on('process.spawn', async function* (_: any, e: any) {
+    spawned.push([...e.argv])
+    yield { stream: 'stdout', text: 'LISTEN {"port":51234}' + String.fromCharCode(10) }
+    while (!live.ended) {
+      if (!feed.length) await new Promise<void>(r => { live.wake = r })
+      while (feed.length) yield { stream: 'stdout', text: feed.shift()! }
+    }
+    return { value: { code: 0, signal: null } }
+  })
+  const settle = () => new Promise(r => setTimeout(r, 30))
+  const press = async (line: string) => { feed.push(line + String.fromCharCode(10)); live.wake?.(); await settle() }
+  const fetched: string[] = []
+  on('http.fetch', (_: any, e: any) => {
+    fetched.push(String(e.url))
+    if (/\/quit$/.test(String(e.url))) { live.ended = true; live.wake?.() }
+    return { value: { status: 200, ok: true, headers: {}, text: '{"ok":true}' } }
+  })
+  s.w.files['/proj/.bmuz/send.json'] = JSON.stringify({ port: 51234, token: 'abc' })
+  return { ...s, spawned, press, fetched, settle }
+}
+const SEND_SLOTS = { name: 'S02 Action picker', question: 'Is picking quick?', file: '.planning/research/sketches/S02-action-picker.html', knobs: 'Button size and Picker position', sketch: 'S02' }
+
+test('F241: the sketch card hands back with no box; BMUZ listens while it waits, and a press wakes the chat with the values', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = sendWorld(on)
+  await start($, true)
+  const r: any = await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS, tool_use_id: 'toolu_card' } as any)
+  expect(refused(r)).toBe(false)
+  const out = said(r)
+  expect(out.box).toBeUndefined()
+  expect(out.say).toMatch(/\*\*Your to-do:\*\* Try moving: Button size and Picker position\. When it feels right, press ➤ Send to Claude\. Want to tell me something first\? Just type it here any time\.$/)
+  expect(out.then).toMatch(/whole reply .*end your turn.*➤ Send to Claude/)
+  await s.settle()
+  // the page gets the Send button if it was made before F241, the listener starts, and it knows which sketch waits
+  expect(s.w.runs.some(a => /design[.]mjs$/.test(String(a[1])) && a[2] === 'send-kit' && a[3] === '.planning/research/sketches/S02-action-picker.html')).toBe(true)
+  expect(s.spawned).toEqual([['node', expect.stringMatching(/sketch-listen[.]mjs$/), '/proj']])
+  expect(JSON.parse(s.w.files['/proj/.bmuz/send-wait.json'])).toEqual({ sketch: 'S02' })
+  expect(JSON.parse(s.w.files['/proj/.bmuz/state.json']).sketchWait).toMatchObject({ step: 'ask', sketch: 'S02', notes: [] })
+  expect(events(s.w).find((j: any) => j.ev === 'send.listen')).toMatchObject({ port: 51234 })
+  // the turn ends on the card: no nudge, no "carry on" (it waits for the press)
+  await $.turn.complete({ answer: out.say, durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  const before = s.prompts.length
+  expect(events(s.w).some((j: any) => j.ev === 'sketch.waiting')).toBe(true)
+  // "Did it answer?" before the values is refused (an engine turn)
+  const early: any = await $.tool.call({ tool: SAY, line: 'design.sketch.answered', slots: { sketch: 'S02' } } as any)
+  expect(refused(early)).toBe(true)
+  expect(why(early)).toMatch(/S02 waits for ➤ Send to Claude/)
+  // the press
+  await s.press('SENT {"sketch":"S02","values":{"now":{"Button size":81,"Locked look":2},"presets":[]}}')
+  expect(s.prompts.length).toBe(before + 1)
+  expect(s.prompts[s.prompts.length - 1]).toMatch(/they pressed ➤ Send to Claude on S02.*"line": "design\.sketch\.got", "slots": \{"sketch": "S02", "values": "Button size 81 · Locked look 2"\}/)
+  expect(events(s.w).find((j: any) => j.ev === 'sketch.sent')).toMatchObject({ step: 'ask', sketch: 'S02', via: 'send', values: { now: { 'Button size': 81, 'Locked look': 2 }, presets: [] } })
+  expect(s.w.runs.some(a => a[2] === 'sketch-keep' && a[3] === 'S02' && a[4] === 'values')).toBe(true)
+  const got: any = await $.tool.call({ tool: SAY, line: 'design.sketch.got', slots: { sketch: 'S02', values: 'Button size 81 · Locked look 2' } } as any)
+  expect(said(got).say).toBe('Got your S02 values: Button size 81 · Locked look 2')
+  const box: any = await $.tool.call({ tool: SAY, line: 'design.sketch.answered', slots: { sketch: 'S02' } } as any)
+  expect(refused(box)).toBe(false)
+  expect(boxOf(box).question).toBe('Did S02 answer its question?')
+  // the wait is over: a late press is turned away by the listener (send-wait.json says nothing waits)
+  expect(JSON.parse(s.w.files['/proj/.bmuz/send-wait.json'])).toEqual({})
+  // the step ends: the listener is stopped (asked to quit, so it takes its send.js with it)
+  await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no' } } as any)
+  await turn($, 't2')
+  await s.settle()
+  expect(s.fetched).toContain('http://127.0.0.1:51234/quit')
+  expect(events(s.w).some((j: any) => j.ev === 'send.stop')).toBe(true)
+})
+
+test('F241: what the creative types while a sketch waits is a note (kept with the sketch, answered in one line); a paste of the copied values counts as the values', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = sendWorld(on)
+  await start($, true)
+  const r: any = await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  await $.turn.complete({ answer: said(r).say, durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  await $.prompt.submit({ text: 'the X looks too thin' } as any)
+  expect(s.prompts[s.prompts.length - 1]).toMatch(/S02 is waiting for ➤ Send to Claude, and the creative typed this meanwhile.*"line": "design\.sketch\.noted"/)
+  expect(events(s.w).find((j: any) => j.ev === 'sketch.note')).toMatchObject({ sketch: 'S02', note: 'the X looks too thin' })
+  expect(s.w.runs.some(a => a[2] === 'sketch-keep' && a[3] === 'S02' && a[4] === 'note' && a[5] === 'the X looks too thin')).toBe(true)
+  expect(JSON.parse(s.w.files['/proj/.bmuz/state.json']).sketchWait.notes).toEqual(['the X looks too thin'])
+  const noted: any = await $.tool.call({ tool: SAY, line: 'design.sketch.noted', slots: { note: 'the X looks too thin' } } as any)
+  expect(said(noted).say).toBe('Noted: the X looks too thin. Still waiting for ➤ Send to Claude.')
+  await $.turn.complete({ answer: said(noted).say, durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' } as any)
+  expect(JSON.parse(s.w.files['/proj/.bmuz/state.json']).sketchWait).toMatchObject({ sketch: 'S02' })
+  // the copied values, pasted
+  const copied = 'S02: Action picker' + String.fromCharCode(10) + JSON.stringify({ now: { 'Button size': 60 }, presets: [] }, null, 1)
+  await $.prompt.submit({ text: copied } as any)
+  expect(s.prompts[s.prompts.length - 1]).toMatch(/this message is S02's values, pasted from "Copy values for Claude".*"values": "Button size 60"/)
+  expect(events(s.w).find((j: any) => j.ev === 'sketch.sent')).toMatchObject({ sketch: 'S02', via: 'paste' })
+})
+
+test('F241 (B008): script words Claude Code summarised are shown by the engine on the say row, word for word, and the box is not refused', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  // what Claude Code stored for the turn: no text block (the words became a "· summary" thinking row)
+  on('session.messages', () => ({ value: [{ role: 'user', text: 'go' }] }))
+  on('tool.call', { tool: 'AskUserQuestion' }, () => ({ result: 'User has answered your questions: "How\'s that?"="Keep it"' }))
+  const s = sayWorld(on)
+  await start($, true)
+  const r: any = await $.tool.call({ tool: SAY, line: ['define.pitch', 'define.pitch.how'], tool_use_id: 'toolu_say' } as any)
+  expect(refused(r)).toBe(false)
+  const box = boxOf(r)
+  const asked: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: box.question, header: box.header, multiSelect: false, options: box.options }] } as any)
+  expect(refused(asked)).toBe(false)
+  const words = said(r).say
+  expect(events(s.w).find((j: any) => j.ev === 'shown')).toMatchObject({ step: 'ask', by: 'engine', lines: ['define.pitch'], row: 'toolu_say' })
+  // the say row draws the words as a reply would (Markdown), never a summary
+  const ui = await $.ui.mount({ plugin: 'bmuz', surface: 'terminal', component: 'ToolUse', props: { tool_use_id: 'toolu_say', tool: SAY, input: {}, isRunning: false, isErrored: false, isInterrupted: false, output: r.result } } as any)
+  expect((await ui.findAll({ type: 'Markdown' })).map((m: any) => m.props.text)).toEqual([words])
+  await ui.unmount()
+  // another say row stays the dim label
+  const other = await $.ui.mount({ plugin: 'bmuz', surface: 'terminal', component: 'ToolUse', props: { tool_use_id: 'toolu_x', tool: SAY, input: {}, isRunning: false, isErrored: false, isInterrupted: false, output: r.result } } as any)
+  expect((await other.findAll({ type: 'Text' })).map((t: any) => t.text)).toEqual(['BMUZ · script line'])
+  await other.unmount()
+  // the turn's end counts them as shown: no nudge asking for them again
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  expect(events(s.w).filter((j: any) => j.ev === 'said').pop()).toMatchObject({ missing: [] })
+  expect(s.prompts.filter(p => /not written word for word/.test(p))).toEqual([])
+  expect(events(s.w).filter((j: any) => j.ev === 'said').pop()).toMatchObject({ shown: ['define.pitch'] })
+})

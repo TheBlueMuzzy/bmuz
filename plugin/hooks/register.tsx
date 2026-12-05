@@ -45,7 +45,7 @@ let heldStall: null | { step: string, at: number } = null
 let creativeTurn = false
 // F232: the script lines said in this turn ({ id, text }), checked word for word at the turn's end; longSaid: one of
 // them was long, so the step's next question comes in a turn of its own (the engine carries the step on).
-let turnSaid: { step: string, lines: { id: string, text: string }[] } = { step: '', lines: [] }
+let turnSaid: { step: string, lines: { id: string, text: string, at?: string, shown?: boolean }[] } = { step: '', lines: [] }
 let longSaid = false
 let unwrittenAsked = ''
 // F215: stepping in. stepInTurn: a bug was reported in this turn, so the turn's open end isn't the step stalling.
@@ -74,7 +74,16 @@ let researchHanded = false
 // (review fix 6) a flow step held back while the creative's research runs: it starts when the research is done
 let flowWaitsResearch = false
 
-const SAFE_DENY = 'BMUZ engine hit an error in its own code, so it refused this action to be safe. Run /bmuz-doctor.'
+// F241: the listener for the sketch page's ➤ Send to Claude (scripts/sketch-listen.mjs, run with $.process.spawn: the
+// module has no Node to listen with), while a sketch of this step waits; stopped when the step ends.
+let listener: null | { step: string, it: any } = null
+// (an auto test run's own press: the say call waits for it and hands its words back itself)
+let autoPress: null | ((text: string) => void) = null
+// F241 task 5 (B008): tool rows whose script words Claude Code summarised ("· summary"): the engine draws them itself
+// on that row (ui.render ToolUse), word for word. tool_use_id → the words.
+const engineRows = new Map<string, string>()
+
+const SAFE_DENY ='BMUZ engine hit an error in its own code, so it refused this action to be safe. Run /bmuz-doctor.'
 
 async function readText($: any, path: string) {
   if (!(await $.fs.exists(path))) return null
@@ -115,7 +124,98 @@ async function save($: any) {
     ? { step: ctx.state.current, status: ctx.state.status, startedAt: ctx.state.startedAt, session: ctx.sessionId }
     : { step: null, status: ctx.state.status, session: ctx.sessionId }
   await $.fs.write(`${ctx.dir}/.bmuz/lock.json`, JSON.stringify(lock))
+  // (F241: the listener goes when its step does)
+  if (listener && (ctx.state.status !== 'working' || ctx.state.current !== listener.step)) await stopListener($, 'the step ended')
   await showBand($)
+}
+
+// ---- F241: Send to Claude ----
+// Starts the listener for this step (one at a time; a newer one takes the project's port over from an older one).
+function startListener($: any, stepId: string) {
+  if (listener) { listener.step = stepId; return }
+  const stream: any = $.process.spawn({ argv: ['node', `${ctx.root}/scripts/sketch-listen.mjs`, ctx.dir], cwd: ctx.dir })
+  const me = { step: stepId, it: stream[Symbol.asyncIterator]() }
+  listener = me
+  void (async () => {
+    let buf = ''
+    try {
+      while (true) {
+        const n = await me.it.next()
+        if (n.done) break
+        if (!n.value || n.value.stream !== 'stdout') continue
+        buf += String(n.value.text ?? '')
+        let i
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i).trim()
+          buf = buf.slice(i + 1)
+          try {
+            if (line.startsWith('LISTEN ')) await journal($, { ev: 'send.listen', step: me.step, port: JSON.parse(line.slice(7)).port })
+            else if (line.startsWith('SENT ')) await sketchSent($, JSON.parse(line.slice(5)), 'send')
+          } catch (err) {
+            await journal($, { ev: 'send.error', step: me.step, why: String(err).slice(0, 200) })
+          }
+        }
+      }
+    } catch (err) {
+      await journal($, { ev: 'send.error', step: me.step, why: String(err).slice(0, 200) })
+    }
+    if (listener === me) listener = null
+    await journal($, { ev: 'send.closed', step: me.step })
+  })()
+}
+
+// Stops it: asked to quit first (so it takes its send.js with it; a kill on Windows runs no clean-up), then the loop ends.
+async function stopListener($: any, why: string) {
+  const me = listener
+  if (!me) return
+  listener = null
+  try {
+    const rec = JSON.parse((await readText($, `${ctx.dir}/.bmuz/send.json`)) || '{}')
+    if (rec.port && rec.token) await $.http.fetch(`http://127.0.0.1:${rec.port}/quit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: rec.token }), timeoutMs: 3000 })
+  } catch (err) { /* it had stopped already */ }
+  try { void me.it.return?.() } catch (err) { /* ended already */ }
+  await journal($, { ev: 'send.stop', step: me.step, why })
+}
+
+// A note or the values, kept with the sketch in sketches.json (design.mjs sketch-keep).
+async function keepWithSketch($: any, sketch: string, what: 'note' | 'values', text: string) {
+  try {
+    const ran: any = await $.process.run(['node', `${ctx.root}/scripts/design.mjs`, 'sketch-keep', sketch, what, text], { cwd: ctx.dir, timeoutMs: 30000 })
+    if (ran?.exitCode !== 0) await journal($, { ev: 'sketch.keep', sketch, what, ok: false, said: String(ran?.stdout ?? '').trim().slice(0, 200) })
+  } catch (err) {
+    await journal($, { ev: 'sketch.keep', sketch, what, ok: false, said: String(err).slice(0, 200) })
+  }
+}
+
+// The sketch starts waiting for ➤ Send to Claude: the listener knows which one (send-wait.json), and starts if it isn't up.
+async function startSketchWait($: any, step: any, sketch: string) {
+  ctx.state = { ...ctx.state, sketchWait: { step: step.id, sketch, notes: [], got: null } }
+  await $.fs.write(`${ctx.dir}/.bmuz/send-wait.json`, JSON.stringify({ sketch }))
+  await journal($, { ev: 'sketch.wait', step: step.id, sketch })
+  await save($)
+  startListener($, step.id)
+}
+
+// The values came in: a press (via "send": the engine's own message wakes the chat) or a paste ("paste": a note beside the
+// creative's message, returned). The wait is over; a late press is turned away by the listener.
+async function sketchSent($: any, got: any, via: 'send' | 'paste') {
+  const w = E.sketchWaiting(ctx.state)
+  const step = w ? E.stepById(ctx.pipeline, w.step) : null
+  if (!w || !step || !step.sends || !got || got.sketch !== w.sketch || w.got) {
+    await journal($, { ev: 'sketch.sent', sketch: got && got.sketch, via, ignored: true })
+    return null
+  }
+  ctx.state = { ...ctx.state, sketchWait: { ...w, got: got.values } }
+  await $.fs.write(`${ctx.dir}/.bmuz/send-wait.json`, '{}')
+  await save($)
+  await journal($, { ev: 'sketch.sent', step: w.step, sketch: w.sketch, via, values: got.values })
+  await markActive($)
+  await keepWithSketch($, w.sketch, 'values', JSON.stringify(got.values))
+  const text = E.sentPrompt(step.sends, w.sketch, E.valuesWords(got.values), via)
+  if (via === 'send') {
+    if (autoPress) { autoPress(text); autoPress = null } else await $.prompt.submit({ text })
+  }
+  return text
 }
 
 // Called after every state save, and every second by a timer (live check L3: the band stayed on
@@ -1558,6 +1658,14 @@ async function sayTool($: any, e: any) {
   const callSlots = e.slots && typeof e.slots === 'object' && !Array.isArray(e.slots) ? e.slots : {}
   const early = ids.find(id => step.follows && step.follows[id] && !(ctx.state.lastBox && ctx.state.lastBox.step === step.id && ctx.state.lastBox.line === step.follows[id] && E.sameShared(ctx.state.lastBox.slots, callSlots)))
   if (early) return deny(`BMUZ engine: "${early}" comes only after "${step.follows[early]}" is answered: say "${step.follows[early]}" and ask its box first.`)
+  // F241: "Did it answer?" comes after the sketch's values (a press, or a paste), unless the creative's own message asked to
+  // move on from it; never in a turn of Claude's own while the sketch waits
+  const sends = step.sends || null
+  const waiting = sends ? E.sketchWaiting(ctx.state) : null
+  if (sends && ids.includes(sends.wait) && !/^S\d{2,}$/.test(String(callSlots.sketch ?? '').trim())) return deny(`BMUZ engine: "${sends.wait}" needs "sketch" in "slots": the sketch's id, like "S02".`)
+  if (sends && waiting && ids.includes(sends.answer) && !waiting.got && !creativeTurn && String(callSlots.sketch ?? '') === waiting.sketch) {
+    return deny(`BMUZ engine: ${waiting.sketch} waits for ➤ Send to Claude: its values come first (the engine's own message brings them when the creative presses it; a paste of the copied values counts too). Nothing to ask now: end your turn.`)
+  }
   // (F235 task 5: an opening the engine already showed isn't said again)
   const again = ctx.state.shownOpening === step.id && step.opening ? ids.filter(id => step.opening.includes(id)) : []
   if (again.length) return deny(`BMUZ engine: ${again.map(id => `"${id}"`).join(', ')} was already shown to the creative with the step's message. Don't say it again: go on with the step's next line.`)
@@ -1642,8 +1750,15 @@ async function sayTool($: any, e: any) {
     for (const r of words) {
       const old = turnSaid.lines.find(l => l.id === r.id)
       await journal($, { ev: 'line', step: step.id, line: r.id, kind: r.kind, text: r.text, ...(old && old.text !== r.text ? { replaced: old.text } : {}) })
-      turnSaid.lines = [...turnSaid.lines.filter(l => l.id !== r.id), { id: r.id, text: r.text }]
+      // (F241 task 5: with the row that handed it out, so the engine can show it there if it isn't written)
+      turnSaid.lines = [...turnSaid.lines.filter(l => l.id !== r.id), { id: r.id, text: r.text, ...(e.tool_use_id ? { at: String(e.tool_use_id) } : {}) }]
     }
+  }
+  // (F241: "Did it answer?" asked: the sketch's wait is over)
+  if (sends && waiting && ids.includes(sends.answer)) {
+    ctx.state = { ...ctx.state, sketchWait: null }
+    await $.fs.write(`${ctx.dir}/.bmuz/send-wait.json`, '{}')
+    await journal($, { ev: 'sketch.answer', step: step.id, sketch: waiting.sketch, got: !!waiting.got, notes: waiting.notes.length })
   }
   // (each box handed out gets a number, so the same box can be asked twice: Scope's "[idea]: …?" per idea)
   let n = (ctx.state.boxes || []).reduce((m: number, b: any) => Math.max(m, b.n || 0), 0)
@@ -1663,9 +1778,41 @@ async function sayTool($: any, e: any) {
   const kind = rendered.some((r: any) => r.kind === 'free') ? 'free' : 'say'
   ctx.state = { ...ctx.state, opened: step.id, ...(kind === 'free' && !ctx.auto ? { ask: { step: step.id, line: last.kind === 'free' ? last.id : ids[ids.length - 1], text } } : {}) }
   if (kind === 'free' && !ctx.auto) await journal($, { ev: 'ask.open', step: step.id, line: last.id })
+  // F241: the sketch's card hands back with no box: BMUZ waits for ➤ Send to Claude (the listener is up while it waits)
+  const sketch = sends && ids.includes(sends.wait) ? String(slots.sketch ?? '').trim() : ''
+  if (sends && ids.includes(sends.wait)) {
+    const test = ctx.auto ? (await envValue($, 'BMUZ_TEST')) === '1' : false
+    if (ctx.auto && !test) {
+      await save($)
+      return { result: JSON.stringify({ say: text, then: `Auto run: nobody presses ➤ Send to Claude. Write the "say" text, then carry on with no values for ${sketch}: say "${sends.got}" with "values": "none (auto run)" and "${sends.answer}".` }) }
+    }
+    await startSketchWait($, step, sketch)
+    // (an auto test run presses Send itself, through the real listener: the page's POST stands in for the creative)
+    if (test) return { result: JSON.stringify({ say: text, then: `Auto run (test): ${await testPress($, sketch)}` }) }
+    return { result: JSON.stringify({ say: text, then: `Write exactly the "say" text as your whole reply — nothing before or after it — and end your turn. BMUZ waits for ➤ Send to Claude on the sketch page: the engine's own message brings the values when the creative presses it (their typed message meanwhile comes with the engine's note).` }) }
+  }
   if (kind === 'say' && E.isLongSay(text) && !ctx.auto) longSaid = true
   await save($)
   return { result: JSON.stringify({ say: text, then: E.sayNext({ kind, text }, ctx.auto) }) }
+}
+
+// F241 (an auto run with BMUZ_TEST=1): the engine presses ➤ Send to Claude itself — a POST to the real listener with the
+// page's token, the values from the test answers — and waits for it to come back as SENT. Returns what to do next.
+async function testPress($: any, sketch: string) {
+  const got = new Promise<string>(res => { autoPress = res })
+  const values = (ctx.cfg.testAnswers && ctx.cfg.testAnswers[`send:${sketch}`]) || { now: { test: 1 }, presets: [] }
+  try {
+    for (let i = 0; i < 50 && !(await readText($, `${ctx.dir}/.bmuz/send.js`)); i++) await $.clock.sleep(100)
+    const at = JSON.parse(String((await readText($, `${ctx.dir}/.bmuz/send.js`)) || '').replace(/^[\s\S]*window\.BMUZ_SEND\s*=\s*/, '').replace(/;\s*$/, ''))
+    const r: any = await $.http.fetch(`http://127.0.0.1:${at.port}/send`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: at.token, sketch, values }), timeoutMs: 5000 })
+    await journal($, { ev: 'send.test', sketch, status: r?.status ?? null })
+    const text = await Promise.race([got, $.clock.sleep(10000).then(() => '')])
+    if (text) return text
+  } catch (err) {
+    await journal($, { ev: 'send.test', sketch, error: String(err).slice(0, 200) })
+  }
+  autoPress = null
+  return `the test press didn't come back. Carry on with no values for ${sketch}.`
 }
 
 // F235 task 4 (findings 8, 10, Sirius Smugglers 2026-11-14): "You said Here's the effort vs impact chart, on your project
@@ -1684,11 +1831,22 @@ const filesOpened = new Map<string, boolean>()
 async function fileSlots($: any, step: any, ids: string[], slots: any) {
   const wants = ids.some(id => {
     const l = ctx.script.lines[id]
-    return l && l.kind === 'box' && l.box.card && /\{file\}/.test(Object.values(l.box.card).join(' '))
+    // (F241: or a say line that is a card on its own)
+    const card = l && (l.kind === 'box' ? l.box.card : l.card)
+    return card && /\{file\}/.test(Object.values(card).join(' '))
   })
   if (!wants || slots.file === undefined) return slots
   const rel = E.projectFile(slots.file)
   if (!rel || (await readText($, `${ctx.dir}/${rel}`)) === null) return `BMUZ engine: {file} must be a file in this project, as its path from the project folder (like ".planning/research/sketches/S01-name.html"): "${String(slots.file).slice(0, 120)}" isn't.`
+  // (F241: a sketch page made before F241 gets its ➤ Send to Claude button before it opens)
+  if (step.sends && ids.includes(step.sends.wait)) {
+    try {
+      const ran: any = await $.process.run(['node', `${ctx.root}/scripts/design.mjs`, 'send-kit', rel], { cwd: ctx.dir, timeoutMs: 30000 })
+      if (ran?.exitCode !== 0) await journal($, { ev: 'send.kit', step: step.id, file: rel, ok: false, said: String(ran?.stdout ?? '').trim().slice(0, 200) })
+    } catch (err) {
+      await journal($, { ev: 'send.kit', step: step.id, file: rel, ok: false, said: String(err).slice(0, 200) })
+    }
+  }
   const key = `${step.id}#${ctx.state.retries[step.id] || 0}#${rel}`
   const test = ctx.auto ? (await envValue($, 'BMUZ_TEST')) === '1' : false
   if (!filesOpened.has(key) && (!ctx.auto || test)) {
@@ -1773,7 +1931,7 @@ async function bugTool($: any, e: any) {
   await journal($, { ev: 'line', step: ctx.state.current ?? null, line: line.id, kind: 'say', text: line.text })
   const sid = ctx.state.current || ''
   if (turnSaid.step !== sid) turnSaid = { step: sid, lines: [] }
-  turnSaid.lines.push({ id: line.id, text: line.text })
+  turnSaid.lines.push({ id: line.id, text: line.text, ...(e.tool_use_id ? { at: String(e.tool_use_id) } : {}) })
   await markActive($)
   let then = 'Write exactly the "say" text now, as text in your reply.'
   if (now) {
@@ -1801,7 +1959,7 @@ async function ideaTool($: any, e: any) {
   await journal($, { ev: 'line', step: ctx.state.current ?? null, line: line.id, kind: 'say', text: line.text })
   const sid = ctx.state.current || ''
   if (turnSaid.step !== sid) turnSaid = { step: sid, lines: [] }
-  turnSaid.lines.push({ id: line.id, text: line.text })
+  turnSaid.lines.push({ id: line.id, text: line.text, ...(e.tool_use_id ? { at: String(e.tool_use_id) } : {}) })
   const step = ctx.state.current ? E.stepById(ctx.pipeline, ctx.state.current) : null
   const talkOpen = !!step && step.kind === 'talk' && ctx.state.status === 'working'
   return { result: JSON.stringify({ say: line.text, then: `Write exactly the "say" text now, as text in your reply.${talkOpen ? ` Then carry on with step "${step.id}" exactly where it was.` : ' Then end your turn.'}` }) }
@@ -1836,7 +1994,7 @@ async function decisionTool($: any, e: any) {
   await journal($, { ev: 'line', step: ctx.state.current ?? null, line: r.id, kind: 'say', text: r.text })
   const sid = ctx.state.current || ''
   if (turnSaid.step !== sid) turnSaid = { step: sid, lines: [] }
-  turnSaid.lines.push({ id: r.id, text: r.text })
+  turnSaid.lines.push({ id: r.id, text: r.text, ...(e.tool_use_id ? { at: String(e.tool_use_id) } : {}) })
   return { result: JSON.stringify({ say: r.text, then: `Write exactly the "say" text now, as text in your reply. Then ${carryOnWords('the decision')}` }) }
 }
 
@@ -1862,7 +2020,7 @@ async function decidedTool($: any, e: any) {
     if (!ctx.auto) ctx.state = { ...ctx.state, ask: { step: step.id, line: 'any.decided.which', text: r.text } }
     await journal($, { ev: 'line', step: step.id, line: 'any.decided.which', kind: 'free', text: r.text })
     if (turnSaid.step !== step.id) turnSaid = { step: step.id, lines: [] }
-    turnSaid.lines.push({ id: 'any.decided.which', text: r.text })
+    turnSaid.lines.push({ id: 'any.decided.which', text: r.text, ...(e.tool_use_id ? { at: String(e.tool_use_id) } : {}) })
     await save($)
     return { result: JSON.stringify({ say: r.text, then: `Write exactly the "say" text as your whole reply and end your turn. Their next message names the one (${names}): then call ${E.DECIDED_TOOL} again with that "field", "line": "${target.line}" and "answer". The others are still asked.` }) }
   }
@@ -1875,7 +2033,7 @@ async function decidedTool($: any, e: any) {
     if (!ctx.auto) ctx.state = { ...ctx.state, ask: { step: step.id, line: 'any.decided.what', text } }
     await journal($, { ev: 'line', step: step.id, line: 'any.decided.what', kind: 'free', text })
     if (turnSaid.step !== step.id) turnSaid = { step: step.id, lines: [] }
-    turnSaid.lines.push({ id: 'any.decided.what', text })
+    turnSaid.lines.push({ id: 'any.decided.what', text, ...(e.tool_use_id ? { at: String(e.tool_use_id) } : {}) })
     await save($)
     return { result: JSON.stringify({ say: text, then: `Write exactly the "say" text as your whole reply and end your turn. Their next message says what was decided: then call ${E.DECIDED_TOOL} again with it as "answer" and "line": "${target.line}".` }) }
   }
@@ -2388,6 +2546,8 @@ async function armSession($: any) {
   await registerAll($)
   $.clock.every(ctx.cfg.watchdogTickMs ?? 15000, () => { watchdog($) })
   $.clock.every(1000, () => { showBand($).catch(() => {}) })
+  // (F241: a sketch still waiting from before — a reload, a new window — gets its listener back)
+  if (!ctx.auto && E.sketchWaiting(ctx.state)) startListener($, ctx.state.current)
 }
 
 export const register: Register = on => {
@@ -2466,7 +2626,22 @@ export const register: Register = on => {
       if (unwrittenAsked !== key) {
         let rows: any = null
         try { rows = await $.session.messages() } catch (err) { rows = null }
-        const missing = Array.isArray(rows) ? E.unsaid(turnSaid.lines, E.turnText(rows)) : []
+        let missing = Array.isArray(rows) ? E.unsaid(turnSaid.lines.filter(l => !l.shown), E.turnText(rows)) : []
+        // F241 task 5 (B008, live 2026-12-05 19:18): Claude Code turns text written before a tool call into a "· summary"
+        // row, so the words never reach the screen as written, and refusing only put them in a red error. The engine
+        // shows them itself, word for word, on the row of the call that handed them out; only lines with no row are refused.
+        const shows = E.engineShows(missing)
+        for (const [row, words] of Object.entries(shows.rows as Record<string, string>)) {
+          engineRows.set(row, engineRows.has(row) ? `${engineRows.get(row)}\n\n${words}` : words)
+          const ids = missing.filter((l: any) => l.at === row).map((l: any) => l.id)
+          await journal($, { ev: 'shown', step: turnSaid.step, by: 'engine', lines: ids, row, why: 'not written as text before the call (Claude Code shows such text as a summary)' })
+        }
+        if (Object.keys(shows.rows).length) {
+          const done = new Set(missing.filter((l: any) => l.at).map((l: any) => l.id))
+          turnSaid = { ...turnSaid, lines: turnSaid.lines.map(l => (done.has(l.id) ? { ...l, shown: true } : l)) }
+          $.ui.invalidate('ui.render')
+          missing = shows.refuse
+        }
         if (missing.length) {
           unwrittenAsked = key
           const why = `BMUZ engine: write the script's words first, exactly as given, then ${call.tool === E.ENGINE_TOOL ? 'finish the step' : 'ask the box'}:\n\n${missing.map((l: any) => l.text).join('\n\n')}`
@@ -2777,6 +2952,24 @@ export const register: Register = on => {
       ...(!ctx.broken && E.soundsLikeResearch(text) ? [E.researchNote()] : []),
       ...(!ctx.broken && E.soundsDecided(text) ? [E.decidedNote()] : []),
     ]
+    // F241: while a sketch waits for ➤ Send to Claude, a paste of its copied values is the values; anything else they type
+    // is a note, kept with the sketch and answered in one line ("Noted: … Still waiting for ➤ Send to Claude.")
+    const sw = !ctx.broken && !openAsk && !/^\s*bmuz\b/i.test(text) ? E.sketchWaiting(ctx.state) : null
+    const swStep = sw && !sw.got ? E.stepById(ctx.pipeline, sw.step) : null
+    if (sw && swStep && swStep.sends) {
+      await journal($, { ev: 'answer', step: sw.step, via: 'chat', text: text.slice(0, 6000) })
+      const pasted = E.pastedValues(text)
+      if (pasted && (!pasted.sketch || pasted.sketch === sw.sketch)) {
+        const note = await sketchSent($, { sketch: sw.sketch, values: pasted.values }, 'paste')
+        return next({ ...(e as any), context: [...((e as any).context ?? []), ...(note ? [note] : []), ...brokenHint] })
+      }
+      const note = text.trim().slice(0, 2000)
+      ctx.state = { ...ctx.state, sketchWait: { ...sw, notes: [...(sw.notes || []), note] } }
+      await save($)
+      await journal($, { ev: 'sketch.note', step: sw.step, sketch: sw.sketch, note })
+      await keepWithSketch($, sw.sketch, 'note', note)
+      return next({ ...(e as any), context: [...((e as any).context ?? []), E.waitNote(swStep.sends, sw.sketch), ...brokenHint] })
+    }
     if (openAsk && !/^\s*bmuz\b/i.test(text)) {
       await journal($, { ev: 'answer', step: openAsk.step, line: openAsk.line, via: 'typed', text })
       ctx.state = { ...ctx.state, ask: null }
@@ -2977,8 +3170,10 @@ export const register: Register = on => {
       let rows: any = null
       try { rows = await $.session.messages() } catch (err) { rows = null }
       const written = Array.isArray(rows) ? E.turnText(rows) : String((e as any).answer ?? '')
-      const missing = E.unsaid(said.lines, `${written}\n${String((e as any).answer ?? '')}`)
-      await journal($, { ev: 'said', step: said.step, lines: said.lines.map(l => l.id), missing: missing.map((l: any) => l.id), checked: Array.isArray(rows) ? 'transcript' : 'answer' })
+      // (F241 task 5: lines the engine showed itself on their row count as said)
+      const missing = E.unsaid(said.lines.filter(l => !l.shown), `${written}\n${String((e as any).answer ?? '')}`)
+      const byEngine = said.lines.filter(l => l.shown).map(l => l.id)
+      await journal($, { ev: 'said', step: said.step, lines: said.lines.map(l => l.id), missing: missing.map((l: any) => l.id), checked: Array.isArray(rows) ? 'transcript' : 'answer', ...(byEngine.length ? { shown: byEngine } : {}) })
       if (missing.length && !(e as any).isAborted) {
         const key = `${said.step}#${ctx.state.retries[said.step] || 0}`
         if (nudges.key !== key) nudges = { key, n: 0 }
@@ -3005,7 +3200,7 @@ export const register: Register = on => {
       }
     }
     // A long line was shown and the step goes on: its next question comes in a turn of its own (a box would cover it).
-    if (!pending && wasLong && ctx.state.status === 'working' && !E.askOpen(ctx.state) && !(e as any).isAborted) {
+    if (!pending && wasLong && ctx.state.status === 'working' && !E.askOpen(ctx.state) && !E.sketchWaiting(ctx.state) && !(e as any).isAborted) {
       const step = E.stepById(ctx.pipeline, ctx.state.current)
       const key = step ? `${step.id}#${ctx.state.retries[step.id] || 0}` : ''
       if (continues.key !== key) continues = { key, n: 0 }
@@ -3133,6 +3328,9 @@ export const register: Register = on => {
             pending = null
             await advance($, false)
           }
+        } else if (E.sketchWaiting(ctx.state) && !E.sketchWaiting(ctx.state).got) {
+          // F241: a sketch waits for ➤ Send to Claude: the press (or their typed message) comes next, no nudge
+          await journal($, { ev: 'sketch.waiting', step: step.id, sketch: E.sketchWaiting(ctx.state).sketch })
         } else if (quietWait || E.askOpen(ctx.state)) {
           // The creative closed the question box (Esc, or "Type something" sent empty — Claude Code can't tell them
           // apart), or a free question is open. Their answer comes next: no nudge (live look 2026-11-10: two nudges
@@ -3225,6 +3423,16 @@ export const register: Register = on => {
   // still shows everything; a refusal shows its reason as Claude Code draws it.
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     const p: any = (e as any).props || {}
+    // F241 task 5 (B008): the script words Claude Code summarised, drawn by the engine on their own row as a reply's text
+    const words = engineRows.get(String(p.tool_use_id ?? ''))
+    if (words && !p.isExpanded) {
+      const { Box, Markdown } = $.ui.resolve(e) as any
+      return (
+        <Box>
+          <Markdown text={words} />
+        </Box>
+      )
+    }
     const label = E.toolRowLabel(p.tool, p.output, p.isErrored)
     if (!label || p.isExpanded) return next(e)
     const { Box, Text } = $.ui.resolve(e)
