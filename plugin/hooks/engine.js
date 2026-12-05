@@ -2052,6 +2052,13 @@ export function waitNote(sends, sketch) {
   return `BMUZ engine: ${sketch} is waiting for ➤ Send to Claude, and the creative typed this meanwhile. It is kept with the sketch as a note. Call ${SAY_TOOL} with {"line": "${sends.noted}", "slots": {"note": "<their note, in a few of their own words>"}}, write it as your whole reply, and end your turn: the wait goes on. (Only if they ask to move on from this sketch without values: say "${sends.answer}" for ${sketch} instead and ask its box. Something broken: the note beside this says what to do, then the wait goes on.)`
 }
 
+// (headless 2026-12-05: the lines said "test 1", Haiku handed back "speed: 3, size: 2") A "sends" step's hand-back carries
+// the values really sent for each sketch ({ id: values } the engine kept), in its own words, or none; never Claude's own.
+export function ownValues(answers, kept) {
+  if (!Array.isArray(answers)) return answers
+  return answers.map(a => (a && typeof a === 'object' ? { ...a, values: kept && kept[a.id] ? valuesWords(kept[a.id]) : '' } : a))
+}
+
 // (F241 review 8) Beside a paste of another sketch's copied values while one waits: they are that sketch's, not a note.
 export function otherSketchNote(other, waiting, kept) {
   return `BMUZ engine: these are the values for ${other}, not ${waiting} (${waiting} is the sketch waiting for ➤ Send to Claude). ${kept ? `They're kept with ${other}.` : `There is no ${other} to keep them with, so they're dropped.`} Tell the creative that in one plain line, and end your turn: ${waiting} still waits.`
