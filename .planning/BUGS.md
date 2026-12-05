@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 7 (P0 0 · P1 3 · P2 2 · P3 2)
+Open: 8 (P0 0 · P1 4 · P2 2 · P3 2)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -47,5 +47,11 @@ Evidence: ~/Documents/dev/.scratch/bmuz-garden-ideate/run-output.txt line 1; fou
 Sketch "Played?" box can't take pasted values
 Steps: 1. Design, Sketches round 1: open a sketch and press "Copy values for Claude" 2. The "Played S02?" box appears with: Here are my values / I played it / Not yet 3. Try to paste the values into the box's typed answer with Ctrl+V or Alt+V · Expected: One step: a place to paste the copied values straight in. The question is really "what values do you like? share them". Picking an option shouldn't take an extra round trip. · Actual: The values can't be pasted into the box (Ctrl+V and Alt+V do nothing). "Here are my values" takes two steps, "I played it" is useless because the step is about sharing values, and "Not yet" just leads to being asked to play it again. In the creative's words: "this structure is bad and doesn't follow the intent of the function... this entire question format and function is a disaster." · How often: every time
 <!-- /bmuz bug:b007 -->
+
+### B008 · P1 · open · found 2026-12-05
+<!-- bmuz bug:b008 · 0e25df50 -->
+Card and engine notes show only as a summary line, never word for word
+Steps: 1. Design, Sketches round 1: report something about the sketch so a bug gets logged 2. The engine wants bug.engine and the S02 card written word for word, then the Played S02? box · Expected: The bug note and the card (Done / Try it / Your to-do) are on screen word for word, right above the box · Actual: Claude called the box without writing the words, so the engine refused it and the words showed up only inside the red error. The next try showed one paraphrased line marked "· summary" and then the box. The transcript has no text from Claude after 19:08, so either the words were never written or Claude Code 2.1.334 shows only a summary of them. Not proven first-hand which one · How often: seen once (2026-12-05 19:18, session fdfd0d6e)
+<!-- /bmuz bug:b008 -->
 
 ## Fixed (newest first)
