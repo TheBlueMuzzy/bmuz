@@ -30,6 +30,8 @@ export function checkFile(file) {
   problems.push(...E.freeQuestionProblems(p, script))
   // F236 task 4: a hand-back with something to open or do carries it in the box's card
   problems.push(...E.handbackProblems(p, script))
+  // F241: a step that waits for ➤ Send to Claude names its card, note, got and answer lines
+  problems.push(...E.sendsProblems(p, script))
   // A fixed "next" with a fixed "at": that step must exist in the next stage's pipeline (when it's on the engine).
   const nx = p && p.next
   if (nx && typeof nx.pipeline === 'string' && E.NAME_RE.test(nx.pipeline) && typeof nx.at === 'string' && E.NAME_RE.test(nx.at)) {

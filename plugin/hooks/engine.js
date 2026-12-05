@@ -92,7 +92,7 @@ const STEP_KEYS = {
   // must: the ones it always says, so step_done is refused until each was handed out (the rest depend on the game)
   // collects (F234): what the step asks for — [{ field, what, chapter, line, neededBy }]; the engine reads the GDD first
   // and asks only what is still open (askPlan)
-  talk: ['tools', 'craft', 'done', 'writes', 'handoff', 'results', 'wrapTo', 'recap', 'lines', 'opening', 'must', 'mustIf', 'collects', 'follows'],
+  talk: ['tools', 'craft', 'done', 'writes', 'handoff', 'results', 'wrapTo', 'recap', 'lines', 'opening', 'must', 'mustIf', 'collects', 'follows', 'sends'],
   // line (F232): the gate's question and options come from that script box
   gate: ['question', 'options', 'approve', 'backTo', 'line', 'auto'],
   // show: a .md file the script wrote; after the step passes, the engine shows it to the creative word for word
@@ -232,6 +232,14 @@ export function checkPipeline(p) {
         if (a === b) problems.push(`${at}: "follows": "${a}" can't follow itself`)
       }
     }
+    // (F241: "sends": the step waits for a sketch page's "➤ Send to Claude" — { wait, noted, got, answer }, its own lines)
+    if (s.sends !== undefined) {
+      if (!s.sends || typeof s.sends !== 'object' || Array.isArray(s.sends)) problems.push(`${at}: "sends" must be {"wait", "noted", "got", "answer"}: the step's own line ids`)
+      else for (const k of SENDS_KEYS) {
+        const id = s.sends[k]
+        if (!(isList(s.lines) && s.lines.includes(id))) problems.push(`${at}: "sends": "${id}" isn't one of its "lines" (${k})`)
+      }
+    }
     if (s.must !== undefined) {
       if (!(isList(s.must) && s.must.length)) problems.push(`${at}: "must" must be a list of the line ids the step always says`)
       else for (const id of s.must) if (!(s.lines || []).includes(id)) problems.push(`${at}: "must" line "${id}" isn't one of the step's "lines"`)
@@ -344,7 +352,7 @@ function dropSteps(state, drop) {
   const finished = state.finished.filter(id => !drop.has(id))
   const resultsBy = Object.fromEntries(Object.entries(state.resultsBy || {}).filter(([id]) => !drop.has(id)))
   const retries = Object.fromEntries(Object.entries(state.retries || {}).filter(([id]) => !drop.has(id)))
-  const out = { ...state, finished, resultsBy, retries, ask: null, boxes: [], opened: null, said: null, results: state.resultsBy ? mergeResults(finished, resultsBy) : state.results }
+  const out = { ...state, finished, resultsBy, retries, ask: null, sketchWait: null, boxes: [], opened: null, said: null, results: state.resultsBy ? mergeResults(finished, resultsBy) : state.results }
   // A skipped step taken off the finished list runs for real next time.
   if (state.skipped) out.skipped = state.skipped.filter(id => !drop.has(id))
   return out
@@ -1045,6 +1053,12 @@ export function askOpen(state) {
   return p && state.status === 'working' && p.step === state.current ? p : null
 }
 
+// F241: the sketch waiting for ➤ Send to Claude, when it belongs to the step running now: { step, sketch, notes, got }
+export function sketchWaiting(state) {
+  const w = state && state.sketchWait
+  return w && state.status === 'working' && w.step === state.current ? w : null
+}
+
 // "never mind" as typed: any case, trimmed, with or without quotes and a closing stop ("Never mind.", '"never mind"').
 export function isNeverMind(text) {
   const t = String(text || '').trim().replace(/^["'“‘]+|["'”’]+$/g, '').replace(/[.!]+$/, '').replace(/^["'“‘]+|["'”’]+$/g, '').trim().toLowerCase()
@@ -1317,6 +1331,7 @@ export function finish(state, step, result) {
     retries,
     flow: null, // a finished flow's launch record (and a "late" mark) must not follow the next step
     ask: null, // nor a talk step's open free question, its script boxes or its opening mark (F232)
+    sketchWait: null, // (F241 review 3: nor a sketch waiting for ➤ Send to Claude)
     boxes: [],
     opened: null,
     said: null, // (the lines this step handed out, for its "must")
@@ -1452,8 +1467,8 @@ export function taskAlreadyEnded(text) {
 export function isStalled(p, state, now, defaultMs, opts = {}) {
   if (state.status !== 'working' || !state.startedAt) return false
   if (opts.askOpen) return false
-  // (a talk step with its ask for links open is waiting on the creative, not stalled)
-  if (askOpen(state)) return false
+  // (a talk step with its ask for links open is waiting on the creative, not stalled; so is a sketch waiting for ➤ Send)
+  if (askOpen(state) || sketchWaiting(state)) return false
   const step = stepById(p, state.current)
   const limit = (step && step.timeoutMs) || defaultMs
   const since = Math.max(state.startedAt, Number(state.activeAt) || 0)
@@ -1603,6 +1618,13 @@ export function parseScript(text) {
     if (cur.kind !== 'box') {
       cur.text = body
       if (!body.trim()) problems.push(`line "${cur.id}" has no words`)
+      // (F241: a say line may be a step card with no box after it — "done:", "try:", "todo:" lines only — the sketch's
+      // "press ➤ Send to Claude": the card hands back, and nothing is asked)
+      const rows = body.split('\n').filter(l => l.trim())
+      if (cur.kind === 'say' && rows.length && rows.every(l => /^(done|try|todo):\s/.test(l))) {
+        cur.card = {}
+        for (const l of rows) { const k = l.match(/^(done|try|todo):/)[1]; cur.card[k] = l.slice(k.length + 1).trim() }
+      }
     } else {
       const box = { question: '', header: '', many: false, options: [] }
       // (F235 task 8: a question may run over several lines — a heading, its context, a numbered list — until the
@@ -1631,7 +1653,7 @@ export function parseScript(text) {
       if (box.options.filter(o => !o.if && !o.each).length > 4) problems.push(`box "${cur.id}" has more than 4 options`)
       cur.box = box
     }
-    lines[cur.id] = { id: cur.id, kind: cur.kind, added: cur.added, ...(cur.kind === 'box' ? { box: cur.box } : { text: cur.text }) }
+    lines[cur.id] = { id: cur.id, kind: cur.kind, added: cur.added, ...(cur.kind === 'box' ? { box: cur.box } : { text: cur.text }), ...(cur.card ? { card: cur.card } : {}) }
     cur = null
   }
   for (const raw of String(text || '').replace(/\r\n/g, '\n').split('\n')) {
@@ -1749,6 +1771,10 @@ export function renderLine(script, id, slots = {}) {
   const nested = x => {
     const r = renderLine(script, x.line, x.slots || {})
     return r.error ? `[${r.error}]` : r.kind === 'box' ? `[${x.line} is a box]` : r.text
+  }
+  if (line.kind !== 'box' && line.card) {
+    const card = renderStepCard(line.card, s, nested)
+    return card.missing ? { error: `line "${id}" needs ${card.missing.map(n => `{${n}}`).join(', ')} in "slots" (its card)` } : { id, kind: line.kind, text: card.text }
   }
   if (line.kind !== 'box') {
     const f = fillTemplate(line.text, s, nested)
@@ -1949,6 +1975,11 @@ export function handbackProblems(p, script) {
         if (l.box.card && l.box.card.try !== undefined && !/\{(file|link)\}/.test(l.box.card.try)) out.push(`step "${s.id}": the box "${id}": its card's "try" must name what BMUZ opens: {file} or {link}`)
         continue
       }
+      // (F241: a say line that is a card on its own, the sketch's "press ➤ Send to Claude")
+      if (l.card) {
+        if (l.card.try !== undefined && !/\{(file|link)\}/.test(l.card.try)) out.push(`step "${s.id}": the line "${id}": its card's "try" must name what BMUZ opens: {file} or {link}`)
+        continue
+      }
       const m = String(l.text || '').match(TODO_MARK)
       if (m && !isLongSay(l.text)) out.push(`step "${s.id}": the line "${id}" hands back something to open or do (${m[0]}) outside a card: put it in the card of the box it comes with ("done:" / "try:" / "todo:")`)
     }
@@ -1959,6 +1990,91 @@ export function handbackProblems(p, script) {
 // F235 task 11: the lines the engine says itself when the creative steps in (a bug, research) — no pipeline step lists
 // them, so freeQuestionProblems never reads them. The same rule holds: one that asks something is a box (research.found
 // "Does it change anything?" and research.lost "Ask again?" were the last two asked in plain text).
+// ---- F241: Send to Claude (B007, Muzzy 2026-12-05: "the whole question is, 'what are the values that the user likes'") ----
+// A step with "sends" hands a sketch back with its card (the "wait" line, no box) and waits for the page's ➤ Send to
+// Claude. The press reaches the motor's listener (scripts/sketch-listen.mjs), which wakes the chat: the "got" line
+// ("Got your S02 values: …"), then the "answer" box. Anything typed meanwhile is a note ("noted"), kept with the sketch;
+// a paste from "Copy values for Claude" counts as the values.
+export const SENDS_KEYS = ['wait', 'noted', 'got', 'answer']
+export function sendsProblems(p, script) {
+  const out = []
+  for (const s of Array.isArray(p && p.steps) ? p.steps : []) {
+    if (!s.sends || typeof s.sends !== 'object') continue
+    const at = `step "${s.id}"`
+    const l = id => script && script.lines ? script.lines[id] : null
+    const w = l(s.sends.wait)
+    if (!w || w.kind !== 'say' || !w.card || !/\{sketch\}|\{name\}/.test(JSON.stringify(w.card)) || !/\{file\}/.test(String(w.card.try || ''))) out.push(`${at}: "sends".wait "${s.sends.wait}" must be a say line with a card ("try: {file}", the sketch page) that names the sketch`)
+    for (const k of ['noted', 'got']) { const x = l(s.sends[k]); if (!x || x.kind !== 'say') out.push(`${at}: "sends".${k} "${s.sends[k]}" must be a say line`) }
+    const a = l(s.sends.answer)
+    if (!a || a.kind !== 'box' || !/\{sketch\}/.test(a.box.question)) out.push(`${at}: "sends".answer "${s.sends.answer}" must be a box that names {sketch}`)
+  }
+  return out
+}
+
+// What "Copy values for Claude" copies: the page's title line ("S02: Action picker"), then {"now": {...}, "presets": [...]}.
+// A typed message that is exactly that (or the JSON alone) is the values; anything else is not. { sketch, values } or null.
+export function pastedValues(text) {
+  const m = String(text ?? '').trim().match(/^(?:(S\d{2,})\b[^\n]*\n)?\s*(\{[\s\S]*\})$/)
+  if (!m) return null
+  let v = null
+  try { v = JSON.parse(m[2]) } catch (e) { return null }
+  if (!v || typeof v !== 'object' || Array.isArray(v) || !v.now || typeof v.now !== 'object' || Array.isArray(v.now)) return null
+  return { sketch: m[1] || null, values: v }
+}
+
+// The values in a few words, for "Got your S02 values: {values}": the knobs as they are now, "Name value · …".
+export const VALUES_WORDS_MAX = 280
+export function valuesWords(values) {
+  const now = values && typeof values === 'object' && values.now && typeof values.now === 'object' ? values.now : values
+  const parts = Object.entries(now && typeof now === 'object' ? now : {})
+    .filter(([, v]) => ['number', 'string', 'boolean'].includes(typeof v))
+    .map(([k, v]) => `${String(k).replace(/\s+/g, ' ').trim()} ${String(v).replace(/\s+/g, ' ').trim()}`)
+  let out = ''
+  for (const p of parts) {
+    const next = out ? `${out} · ${p}` : p
+    if (next.length > VALUES_WORDS_MAX - 2) return `${out} …`
+    out = next
+  }
+  return out || 'no knobs'
+}
+
+// The engine's own message when the values came in (a press, or a paste beside the creative's message): say "got", then
+// the "answer" box. via: "send" (its own turn) or "paste" (a note beside their message).
+export function sentPrompt(sends, sketch, words, via = 'send') {
+  const head = via === 'paste'
+    ? `BMUZ engine: this message is ${sketch}'s values, pasted from "Copy values for Claude": they count as the values, so the wait for ➤ Send to Claude is over.`
+    : `BMUZ engine — this message comes from the BMUZ engine, not the creative: they pressed ➤ Send to Claude on ${sketch}, so the wait is over.`
+  return `${head} Call ${SAY_TOOL} with {"line": "${sends.got}", "slots": {"sketch": "${sketch}", "values": ${JSON.stringify(words)}}}, then with {"line": "${sends.answer}", "slots": {"sketch": "${sketch}"}}, and ask the box it returns.`
+}
+
+// Beside a message the creative typed while a sketch waits (not its values): kept as a note, answered in one line.
+export function waitNote(sends, sketch) {
+  return `BMUZ engine: ${sketch} is waiting for ➤ Send to Claude, and the creative typed this meanwhile. It is kept with the sketch as a note. Call ${SAY_TOOL} with {"line": "${sends.noted}", "slots": {"note": "<their note, in a few of their own words>"}}, write it as your whole reply, and end your turn: the wait goes on. (Only if they ask to move on from this sketch without values: say "${sends.answer}" for ${sketch} instead and ask its box. Something broken: the note beside this says what to do, then the wait goes on.)`
+}
+
+// (F241 review 8) Beside a paste of another sketch's copied values while one waits: they are that sketch's, not a note.
+export function otherSketchNote(other, waiting, kept) {
+  return `BMUZ engine: these are the values for ${other}, not ${waiting} (${waiting} is the sketch waiting for ➤ Send to Claude). ${kept ? `They're kept with ${other}.` : `There is no ${other} to keep them with, so they're dropped.`} Tell the creative that in one plain line, and end your turn: ${waiting} still waits.`
+}
+
+// ---- F241 task 5 (B008): the words Claude Code summarised ----
+// Claude Code (2.1.333+, thinking display "updates") turns text the model writes before a tool call into a "· summary" row,
+// a paraphrase; only a reply's last text stays word for word. A script line handed out by a tool call (say, bug, …)
+// carries that call's id ("at"): when it wasn't written as text by the time the box opens or the step finishes, the engine
+// shows it itself on that call's own row (register.tsx, ui.render ToolUse), word for word, in place. Lines with no row
+// (handed out in an engine message) are refused as before. missing: [{ id, text, at? }]. Returns { rows: { at: text },
+// refuse: [lines] }.
+export function engineShows(missing) {
+  const rows = {}
+  const refuse = []
+  for (const l of Array.isArray(missing) ? missing : []) {
+    if (!l || !l.text) continue
+    if (!l.at) { refuse.push(l); continue }
+    rows[l.at] = rows[l.at] ? `${rows[l.at]}\n\n${l.text}` : l.text
+  }
+  return { rows, refuse }
+}
+
 export const STEP_IN_LINES = ['bug.logged', 'bug.how', 'bug.now', 'bug.engine', 'bug.often', 'bug.none', 'bug.verified',
   'research.look', 'research.found', 'research.wait', 'research.busy', 'research.none', 'research.changed', 'research.notstarted', 'research.lost']
 export function stepInQuestionProblems(script) {

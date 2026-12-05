@@ -63,7 +63,7 @@ const jobs = plan.map((x, i) => {
     `The sketch: ${id} ${text(x.name)}, for the game "${text(a.game) || 'this game'}". It answers one question: "${text(x.question)}". How we'll know: ${text(x.test) || 'the designer can tell by playing it'}.`,
     'Read .planning/design/RULEBOOK.md and .planning/GDD.md with the Read tool for what the game is, if they exist.',
     `Replace the demo (the goo blob: the GOO values, KNOBS, KNOB_HELP and the part marked "The sketch itself (replace this demo)") with a small playable mock of just this question.${knobs.length ? ` Its knobs: ${knobs.join(', ')} (each with a sensible min, max and step and a one-line help in KNOB_HELP).` : ' Give it 2 to 6 knobs that change what the question is about.'} Rename GOO if you like, but keep the knobs in one object.`,
-    'KEEP the sketch kit exactly as it is: the top bar, the Knobs panel, the 3 presets, the "Copy values for Claude" button, the knob help lines and the number boxes, and window.sketch at the end. Set the <title> to "' + id + ': ' + text(x.name) + '" and the description meta to what to look for when playing.',
+    'KEEP the sketch kit exactly as it is: the top bar, the Knobs panel, the 3 presets, the "Copy values for Claude" button, the "➤ Send to Claude" button (the block marked "bmuz send" before </body>), the knob help lines and the number boxes, and window.sketch with its readKnobs at the end. Set the <title> to "' + id + ': ' + text(x.name) + '" and the description meta to what to look for when playing.',
     RULES,
   ].join('\n\n') }
 })

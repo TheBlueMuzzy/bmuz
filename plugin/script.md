@@ -662,22 +662,24 @@ header: Order
 - Yes, build them
 - Change the order or the tests — next, tell me what
 
-## design.sketch.played · box · added
+## design.sketch.played · say · added
 done: **{name}** is ready. It answers: {question}
 try: {file}
-todo: Try moving: {knobs}. When a setting feels right, press "Copy values for Claude" and paste them here.
-? Played {sketch}?
-header: Played it?
-- Here are my values — next, paste them from "Copy values for Claude"
-- I played it — no values to keep
-- Not yet — next, tell me when you've played it
+todo: Try moving: {knobs}. When it feels right, press ➤ Send to Claude. Want to tell me something first? Just type it here any time.
 
-## design.sketch.answered · box
-? Did {sketch} answer the question?
+## design.sketch.noted · say · added
+Noted: {note}. Still waiting for ➤ Send to Claude.
+
+## design.sketch.got · say · added
+Got your {sketch} values: {values}
+
+## design.sketch.answered · box · added
+? Did {sketch} answer its question?
 header: Answered?
-- Yes, keep what it showed — it goes into the design
-- Partly, try another way — next, tell me what to change
-- No, rethink it — it goes back to Open Questions
+- Yes, keep these values
+- Partly — next, tell me what's off
+- No, it didn't answer it
+- Something to add — next, type it
 
 ## design.sketch.sim · say
 {name} is a numbers question, so I ran {how} instead of a sketch: {found}.

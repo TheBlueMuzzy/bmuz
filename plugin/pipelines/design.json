@@ -72,8 +72,8 @@
       "title": "Sketches, Round 1",
       "description": "Each sketch, played: did it answer the question?",
       "tools": ["AskUserQuestion", "ToolSearch", "Read", "Glob", "Grep"],
-      "lines": ["design.sketch.played", "design.sketch.answered", "design.sketch.sim"],
-      "follows": { "design.sketch.answered": "design.sketch.played" },
+      "lines": ["design.sketch.played", "design.sketch.noted", "design.sketch.got", "design.sketch.answered", "design.sketch.sim"],
+      "sends": { "wait": "design.sketch.played", "noted": "design.sketch.noted", "got": "design.sketch.got", "answer": "design.sketch.answered" },
       "craft": "craft/design-sketch-play.md",
       "results": ["answers"]
     },
