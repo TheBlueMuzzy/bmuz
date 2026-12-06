@@ -4252,3 +4252,159 @@ test('F241 core first (review 3): an old state with a step added under finished 
   expect(st.finished).toContain('due')
   expect(w.runs.some(a => a[1] === 'due.mjs')).toBe(false)
 })
+
+// ---- F242: the record checks itself on every change ----
+// record.mjs is the record's keeper (node tests); here the fake runs stand in for it: "queue" puts items in
+// .bmuz/record.json, "rule" takes them out (or refuses), the way the real script does.
+const RECQ = { id: 'q-aaaaaa', kind: 'question', chapter: 9, name: 'Content & Balance', text: 'Which 3 Contraband symbols does each of the 10 Contracts need?', source: 'The core loop, played' }
+const RECF = { id: 'f-bbbbbb', kind: 'fixed', chapter: 9, name: 'Content & Balance', text: '"Framed - Move another Smuggler’s Evidence token to this Planet and collect yours." (from Rules)', source: 'The core loop, played' }
+const RPIPE = { id: 'hello', version: 1, steps: [
+  { id: 'write', kind: 'script', needs: [], title: 'The core loop, played', run: ['node', 'w.mjs'], writes: ['.planning/GDD.md'], reconciles: [8, 9] },
+  { id: 'name', kind: 'talk', needs: ['write'], tools: ['AskUserQuestion'], craft: 'craft/name.md', done: { type: 'result-has', key: 'name' } },
+] }
+function recordWorld(on: any, over: Record<string, unknown>, opts: { pending?: any[], conflicts?: any[], refuse?: string } = {}) {
+  let w: any = null
+  w = world(on, { ...base(over), PIPELINE: JSON.stringify(RPIPE) }, (argv: string[]) => {
+    if (/record[.]mjs$/.test(String(argv[1]))) {
+      const rec = JSON.parse(w.files['/proj/.bmuz/record.json'] || '{"pending":[]}')
+      if (argv[2] === 'queue') {
+        const added = (opts.pending ?? [RECQ, RECF]).filter((p: any) => !rec.pending.some((x: any) => x.id === p.id))
+        rec.pending.push(...added)
+        w.files['/proj/.bmuz/record.json'] = JSON.stringify(rec)
+        return { exitCode: 0, stdout: JSON.stringify({ ok: true, added, pending: rec.pending }) }
+      }
+      if (argv[2] === 'rule') {
+        if (opts.refuse) return { exitCode: 1, stdout: JSON.stringify({ ok: false, problems: [opts.refuse], say: opts.refuse, left: rec.pending }) }
+        const ids = new Set(JSON.parse(argv[3]).rulings.flatMap((r: any) => r.ids || [r.id]))
+        rec.pending = rec.pending.filter((p: any) => !ids.has(p.id))
+        w.files['/proj/.bmuz/record.json'] = JSON.stringify(rec)
+        return { exitCode: 0, stdout: JSON.stringify({ ok: true, ruled: ids.size, left: rec.pending, conflicts: opts.conflicts ?? [] }) }
+      }
+      if (argv[2] === 'answer') return { exitCode: 0, stdout: JSON.stringify({ ok: true, closed: true }) }
+    }
+    if (/gdd[.]mjs$/.test(String(argv[1])) && argv[2] === 'decision') {
+      const rec = JSON.parse(w.files['/proj/.bmuz/record.json'] || '{"pending":[]}')
+      rec.pending.push(RECQ)
+      w.files['/proj/.bmuz/record.json'] = JSON.stringify(rec)
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true, added: {}, queued: 1, pending: 1 }) }
+    }
+    return { exitCode: 0, stdout: '{}' }
+  })
+  return w
+}
+
+test('F242: a step that writes the GDD (or reads material for chapters) queues the record check; the next step waits, and the engine\'s own message names every item with its id', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000 })
+  const prompts: string[] = []
+  on('prompt.submit', (_: any, e: any) => { prompts.push(String(e.text)); return { text: e.text } })
+  on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
+  const w = recordWorld(on, { current: null, status: 'idle', finished: [], results: {} })
+  await start($, true)
+  await clock.advance(2000)
+  await $.prompt.submit({ text: 'bmuz go' } as any)
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't0' } as any)
+  const q = w.runs.find((a: string[]) => /record[.]mjs$/.test(String(a[1])) && a[2] === 'queue')
+  expect(q).toBeTruthy()
+  expect(JSON.parse(String(q?.[3]))).toMatchObject({ checkpoint: '.bmuz/checkpoint-write.json', chapters: [8, 9], step: 'write', source: 'The core loop, played' })
+  const ask = prompts.find(p => /^BMUZ engine: record check/.test(p))
+  expect(ask).toBeTruthy()
+  expect(ask).toContain('q-aaaaaa')
+  expect(ask).toContain('f-bbbbbb')
+  expect(ask).toContain('answered · open · moot')
+  const st = JSON.parse(w.files['/proj/.bmuz/state.json'])
+  expect(st.finished).toEqual(['write'])
+  expect(st.current).toBe(null) // the talk step hasn't started
+  expect(events(w).find((j: any) => j.ev === 'record.ask')).toMatchObject({ items: ['q-aaaaaa', 'f-bbbbbb'] })
+  // ruled: the run goes on at the turn's end
+  const r: any = await $.tool.call({ tool: 'mcp__bmuz__record', rulings: [{ id: 'q-aaaaaa', ruling: 'answered', answer: 'on each card', source: 'the art' }, { id: 'f-bbbbbb', ruling: 'true' }] } as any)
+  expect(refused(r)).toBe(false)
+  expect(String(r.result)).toMatch(/end your turn/i)
+  await $.turn.complete({ answer: 'Closed 1 open question.', durationMs: 1, isAborted: false, turnId: 't1' } as any)
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).current).toBe('name')
+})
+
+test('F242: a turn that ends with items still waiting is asked again (at most 3 times), then the run stops and says so; it never moves on by itself', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000 })
+  const prompts: string[] = []
+  on('prompt.submit', (_: any, e: any) => { prompts.push(String(e.text)); return { text: e.text } })
+  on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
+  const w = recordWorld(on, { current: null, status: 'idle', finished: [], results: {} })
+  await start($, false) // an auto run: the same, nobody is asked
+  await clock.advance(2000)
+  await $.prompt.submit({ text: 'bmuz go' } as any)
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 'go' } as any)
+  expect(prompts.filter(p => /^BMUZ engine: record check/.test(p))).toHaveLength(1)
+  expect(prompts.find(p => /^BMUZ engine: record check/.test(p))).toMatch(/Auto run.*never ask/)
+  for (let i = 0; i < 4; i++) await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: `t${i}` } as any)
+  expect(prompts.filter(p => /^BMUZ engine: record check/.test(p))).toHaveLength(3)
+  expect(prompts.some(p => /record check still waits/.test(p))).toBe(true)
+  expect(events(w).some((j: any) => j.ev === 'record.stuck')).toBe(true)
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).current).toBe(null)
+})
+
+test('F242: step_done is held while items wait, naming each id and the rulings it takes, and no try is used', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const w = recordWorld(on, { current: 'name', status: 'working', finished: ['write'] })
+  w.files['/proj/.bmuz/record.json'] = JSON.stringify({ pending: [RECQ, RECF] })
+  await start($, true)
+  const held: any = await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { name: 'Moon Goat' } } as any)
+  expect(String(held.result ?? held.deny)).toMatch(/record check isn't finished/)
+  expect(String(held.result ?? held.deny)).toContain('q-aaaaaa')
+  expect(String(held.result ?? held.deny)).toContain('true · conflict')
+  let st = JSON.parse(w.files['/proj/.bmuz/state.json'])
+  expect(st.current).toBe('name')
+  expect(st.retries.name ?? 0).toBe(0)
+  // a bad ruling is refused with the script's reasons, and the items still wait
+  const bad: any = await $.tool.call({ tool: 'mcp__bmuz__record', rulings: [] } as any)
+  expect(refused(bad)).toBe(true)
+  await $.tool.call({ tool: 'mcp__bmuz__record', rulings: [{ ids: ['q-aaaaaa'], ruling: 'open' }, { id: 'f-bbbbbb', ruling: 'true' }] } as any)
+  const done: any = await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { name: 'Moon Goat' } } as any)
+  expect(String(done.result)).toMatch(/^Recorded/)
+  st = JSON.parse(w.files['/proj/.bmuz/state.json'])
+  expect(st.finished).toContain('name')
+})
+
+test('F242: a refused ruling says why and lists what still waits', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const w = recordWorld(on, { current: 'name', status: 'working', finished: ['write'] }, { refuse: 'q-aaaaaa: "answered" needs "answer": what answers it' })
+  w.files['/proj/.bmuz/record.json'] = JSON.stringify({ pending: [RECQ] })
+  await start($, true)
+  const r: any = await $.tool.call({ tool: 'mcp__bmuz__record', rulings: [{ id: 'q-aaaaaa', ruling: 'answered' }] } as any)
+  expect(refused(r)).toBe(true)
+  expect(why(r)).toMatch(/needs "answer"/)
+  expect(why(r)).toContain('q-aaaaaa')
+})
+
+test('F242: a conflict ruled goes to the creative as a numbered question (both sides quoted), written word for word; their answer by number closes it in the GDD', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('prompt.submit', (_: any, e: any) => ({ text: e.text }))
+  const conflict = { id: 'f-bbbbbb', key: 'conflict-f-bbbbbb', chapter: 9, name: 'Content & Balance', fixed: '"Framed - Move another Smuggler’s Evidence token to this Planet and collect yours."', other: 'Deal Gone Wrong', source: 'the V4 Contraband art', qid: 'q-cccccc' }
+  const w = recordWorld(on, { current: 'name', status: 'working', finished: ['write'] }, { conflicts: [conflict] })
+  w.files['/proj/.bmuz/record.json'] = JSON.stringify({ pending: [RECF] })
+  await start($, true)
+  const r: any = await $.tool.call({ tool: 'mcp__bmuz__record', rulings: [{ id: 'f-bbbbbb', ruling: 'conflict', other: 'Deal Gone Wrong', source: 'the V4 Contraband art' }] } as any)
+  expect(refused(r)).toBe(false)
+  const out = JSON.parse(String(r.result))
+  expect(out.say).toMatch(/1\. Content & Balance: the GDD says "Framed - Move another Smuggler’s Evidence token to this Planet and collect yours\.", the V4 Contraband art says "Deal Gone Wrong"\. Which holds\?/)
+  const qs = JSON.parse(w.files['/proj/.bmuz/questions.json'])
+  expect(qs[0]).toMatchObject({ n: 1, key: 'conflict-f-bbbbbb', kind: 'choice', status: 'open' })
+  expect(qs[0].options).toEqual(['The GDD: "Framed - Move another Smuggler’s Evidence token to this Planet and collect yours."', 'The V4 Contraband art: "Deal Gone Wrong"'])
+  // the creative answers by number: recorded, and the record script closes the GDD's Open Question
+  await $.prompt.submit({ text: '1 the art is right' } as any)
+  const ans = w.runs.find((a: string[]) => /record[.]mjs$/.test(String(a[1])) && a[2] === 'answer')
+  expect(JSON.parse(String(ans?.[3]))).toEqual({ key: 'conflict-f-bbbbbb', answer: 'the art is right' })
+})
+
+test('F242: a decision said in passing names its chapters; what it queued waits for rulings before the step can end', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const w = recordWorld(on, { current: 'name', status: 'working', finished: ['write'] })
+  w.files.SCRIPT = SCRIPT + NL + '## any.noted · say · added' + NL + 'Noted in your design document: {decision}.' + NL
+  await start($, true)
+  const r: any = await $.tool.call({ tool: 'mcp__bmuz__decision', decision: 'Online is friends by invite code only', said: 'friends only', chapters: [11] } as any)
+  expect(refused(r)).toBe(false)
+  const call = w.runs.find((a: string[]) => /gdd[.]mjs$/.test(String(a[1])) && a[2] === 'decision')
+  expect(JSON.parse(String(call?.[3]))).toMatchObject({ chapters: [11] })
+  expect(JSON.parse(String(r.result)).then).toContain('q-aaaaaa')
+  const held: any = await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { name: 'Moon Goat' } } as any)
+  expect(String(held.result)).toMatch(/record check isn't finished/)
+})

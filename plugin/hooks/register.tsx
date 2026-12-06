@@ -789,8 +789,14 @@ async function registerAll($: any) {
   })
   await $.tool.register({
     name: 'decision',
-    description: 'BMUZ engine (any step): the creative decided or cut something in passing, even outside the step\'s questions ("ignore that mode, I\'m abandoning it"). It goes into the design document now: {"decision": "what was decided, in a few words", "said": "their exact words", "cut": true when it drops a part of the game (it goes on Won\'t and Decisions), "rule": "the Fixed rule it drops, word for word from the GDD (it is struck)", "answers": "the open question it answers, word for word (it leaves Open Questions)"}. Returns the line to say word for word.',
-    inputSchema: { type: 'object', properties: { decision: { type: 'string' }, said: { type: 'string' }, cut: { type: 'boolean' }, rule: { type: 'string' }, answers: { type: 'string' } }, required: ['decision'] },
+    description: 'BMUZ engine (any step): the creative decided or cut something in passing, even outside the step\'s questions ("ignore that mode, I\'m abandoning it"). It goes into the design document now: {"decision": "what was decided, in a few words", "said": "their exact words", "cut": true when it drops a part of the game (it goes on Won\'t and Decisions), "rule": "the Fixed rule it drops, word for word from the GDD (it is struck)", "answers": "the id of the open question it answers (q-xxxxxx, from the record check), or its words", "chapters": [the GDD chapter numbers it touches: their open questions and Fixed lines then wait for your ruling]}. Returns the line to say word for word.',
+    inputSchema: { type: 'object', properties: { decision: { type: 'string' }, said: { type: 'string' }, cut: { type: 'boolean' }, rule: { type: 'string' }, answers: { type: 'string' }, chapters: { type: 'array', items: { type: 'number' } } }, required: ['decision'] },
+    isDeferred: false,
+  })
+  await $.tool.register({
+    name: 'record',
+    description: 'BMUZ engine (F242, the record check): rule each item of the GDD the engine lists, by its id. {"rulings": [{"id": "q-…", "ruling": "answered", "answer": "what answers it", "source": "where it says so"}, {"id": "q-…", "ruling": "open"}, {"id": "q-…", "ruling": "moot", "why": "…"}, {"id": "f-…", "ruling": "conflict", "other": "the other side, quoted word for word", "source": "where it says so"}, {"ids": ["f-…", "f-…"], "ruling": "true"}]}. A question: answered · open · moot. A Fixed line: true · conflict (a conflict goes to the creative as a numbered question). Returns what still waits.',
+    inputSchema: { type: 'object', properties: { rulings: { type: 'array', items: { type: 'object' } } }, required: ['rulings'] },
     isDeferred: false,
   })
   await $.tool.register({
@@ -986,6 +992,12 @@ async function look($: any, step: any, result: any) {
 
 // A step's done-check passed or failed: finish, retry or block. Returns 'next' | 'retry' | 'stop'.
 async function settle($: any, step: any, verdict: any, result: any) {
+  // F242: what the step put in the record waits for the record check (a gating step refuses on its own error: a queue
+  // that couldn't be written is a failed try, never a pass with nothing checked)
+  if (verdict.ok) {
+    const queued = await queueRecord($, step)
+    if (queued) verdict = { ok: false, why: queued }
+  }
   if (verdict.ok) {
     const ms = typeof ctx.state.startedAt === 'number' ? (await $.clock.now()) - ctx.state.startedAt : null
     ctx.state = E.finish(ctx.state, step, result)
@@ -1008,6 +1020,104 @@ async function settle($: any, step: any, verdict: any, result: any) {
   // the next one (advance ends the side trip); the creative decides about it later.
   if (ctx.auto && ctx.side && ctx.side.feature !== undefined) pending = 'advance'
   return 'stop'
+}
+
+// ---- F242: the record check (plugin/scripts/record.mjs keeps the items in .bmuz/record.json) ----
+// A step that writes the GDD (its "writes" has it: the checkpoint is the GDD before it) or reads material for chapters
+// ("reconciles") puts their items on the pending list. Returns null when done, else why it couldn't.
+const GDD_FILE = '.planning/GDD.md'
+async function queueRecord($: any, step: any) {
+  const writes = E.writesOf(step, vars()).includes(GDD_FILE)
+  const chapters = Array.isArray(step.reconciles) ? step.reconciles : []
+  if (!writes && !chapters.length) return null
+  const arg = { ...(writes ? { checkpoint: `.bmuz/checkpoint-${step.id}.json` } : {}), chapters, source: step.title || step.description || step.id, step: step.id }
+  let out: any = null
+  try {
+    const ran: any = await $.process.run(['node', `${ctx.root}/scripts/record.mjs`, 'queue', JSON.stringify(arg)], { cwd: ctx.dir, timeoutMs: 60000 })
+    out = JSON.parse(String(ran?.stdout ?? '').trim().split('\n').pop() || 'null')
+  } catch (err) {
+    out = { ok: false, say: String(err).slice(0, 200) }
+  }
+  if (!out || !out.ok) {
+    await journal($, { ev: 'record.queue', step: step.id, ok: false, why: out?.say ?? null })
+    return `the record check couldn't list what this step changed (${String(out?.say ?? 'no answer from record.mjs').slice(0, 200)})`
+  }
+  await journal($, { ev: 'record.queue', step: step.id, ok: true, chapters, added: (out.added || []).map((i: any) => i.id) })
+  return null
+}
+async function recordPending($: any) {
+  const j = await readJson($, `${ctx.dir}/.bmuz/record.json`)
+  return j && Array.isArray(j.pending) ? j.pending : []
+}
+// Between steps: anything waiting gets its rulings in a turn of its own before the next step starts. Returns true when
+// it asked (or stopped: asked RECORD_ASKS times with items still waiting — the run never moves past them by itself).
+async function recordTurn($: any) {
+  const items = await recordPending($)
+  if (!items.length) {
+    if (ctx.state.recordAsk) { ctx.state = { ...ctx.state, recordAsk: 0 }; await save($) }
+    return false
+  }
+  const n = ctx.state.recordAsk || 0
+  if (n >= E.RECORD_ASKS) {
+    ctx.state = { ...ctx.state, recordAsk: 0 }
+    await journal($, { ev: 'record.stuck', items: items.map((i: any) => i.id), asked: n })
+    await save($)
+    $.ui.toast(`BMUZ: the record check still waits for ${items.length} ruling${items.length === 1 ? '' : 's'}; say "bmuz go" to be asked again`)
+    await $.prompt.submit({ text: `BMUZ engine: the record check still waits for ${items.length} ruling${items.length === 1 ? '' : 's'} after ${n} asks, so BMUZ has stopped here. Tell the creative in one plain line that BMUZ is waiting on its own record check and "bmuz go" carries on, then end your turn.` })
+    return true
+  }
+  ctx.state = { ...ctx.state, recordAsk: n + 1 }
+  await journal($, { ev: 'record.ask', items: items.map((i: any) => i.id), n: n + 1 })
+  await save($)
+  await $.prompt.submit({ text: E.recordPrompt(items, ctx.auto, n) })
+  return true
+}
+// The rulings (mcp__bmuz__record), any time: between steps when asked, or in a talk step whose step_done was held.
+async function recordTool($: any, e: any) {
+  const rulings = Array.isArray(e.rulings) ? e.rulings : []
+  if (!rulings.length) return { deny: `BMUZ engine: give "rulings": one for each id waiting. Waiting:\n${E.recordLines(await recordPending($))}` }
+  const step = ctx.state.current ? E.stepById(ctx.pipeline, ctx.state.current) : null
+  let out: any = null
+  try {
+    const ran: any = await $.process.run(['node', `${ctx.root}/scripts/record.mjs`, 'rule', JSON.stringify({ rulings, step: step ? step.id : '', stage: E.stageOf(ctx.pipeline.id)?.name ?? ctx.pipeline.id })], { cwd: ctx.dir, timeoutMs: 60000 })
+    out = JSON.parse(String(ran?.stdout ?? '').trim().split('\n').pop() || 'null')
+  } catch (err) {
+    return { deny: `BMUZ engine: the rulings weren't written: ${String(err).slice(0, 200)}` }
+  }
+  const left = Array.isArray(out?.left) ? out.left : await recordPending($)
+  if (!out || !out.ok) {
+    const problems = Array.isArray(out?.problems) && out.problems.length ? out.problems.join('; ') : String(out?.say ?? 'no answer from record.mjs')
+    return { deny: `BMUZ engine: those rulings can't be used: ${problems}. Nothing was ruled. Still waiting:\n${E.recordLines(left)}` }
+  }
+  stepInTurn = true
+  const conflicts = Array.isArray(out.conflicts) ? out.conflicts : []
+  await journal($, { ev: 'record.ruled', step: step ? step.id : null, rulings, conflicts: conflicts.map((c: any) => c.key), left: left.map((i: any) => i.id) })
+  // (F242 task 3: a conflict reaches the creative as a numbered question, both sides quoted: written now, word for word,
+  // and on every card until answered; their "3 …" answer closes the GDD's Open Question through record.mjs answer)
+  let say = ''
+  if (conflicts.length) {
+    const day = new Date(await $.clock.now()).toISOString().slice(0, 10)
+    const qs = E.conflictQuestions(conflicts)
+    const list = E.addCardQuestions(await readList($, 'questions.json'), qs, day)
+    await saveQuestions($, list)
+    const shown = list.filter((x: any) => qs.some((q: any) => q.key === x.key) && x.status === 'open')
+    say = E.conflictsBlock(shown)
+    await journal($, { ev: 'line', step: ctx.state.current ?? null, line: 'record.conflict', kind: 'say', text: say })
+    const sid = ctx.state.current || ''
+    if (turnSaid.step !== sid) turnSaid = { step: sid, lines: [] }
+    turnSaid.lines.push({ id: 'record.conflict', text: say, ...(e.tool_use_id ? { at: String(e.tool_use_id) } : {}) })
+  }
+  const talkOpen = !!step && step.kind === 'talk' && ctx.state.status === 'working'
+  let then: string
+  if (left.length) then = `Still waiting for a ruling:\n${E.recordLines(left)}\nRule ${left.length === 1 ? 'it' : 'each'} with ${E.RECORD_TOOL}.`
+  else if (talkOpen) then = `The record check is done. ${carryOnWords('the record check')}`
+  else {
+    ctx.state = { ...ctx.state, recordAsk: 0 }
+    await save($)
+    if (!ctx.state.current) pending = 'advance'
+    then = 'The record check is done. Write one short line saying what changed, then end your turn: the engine carries on by itself.'
+  }
+  return { result: JSON.stringify(say ? { say, then: `Write exactly the "say" text now, as text in your reply. ${then}` } : { ruled: out.ruled ?? rulings.length, then }) }
 }
 
 // Moves the project on to stage `to` (at step `at`, with `given` from the intake) inside this session: the
@@ -1178,6 +1288,8 @@ async function startTalk($: any, step: any, why: string) {
   const plan = step.collects ? await planFor($, step, rec && rec.only ? rec.only : null) : null
   if (plan) hiddenNotes += `\n${E.planNote(step, plan)}`
   if (step.lines) hiddenNotes += `\n${E.DECIDED_RULE}\n${E.PASSING_RULE}`
+  // (F242: a step that reads material for chapters is told their items wait for its ruling when it ends)
+  if (step.reconciles) hiddenNotes += `\n${E.reconcileNote(step)}`
   if (step.lines && answers !== undefined && E.soundsDecided(JSON.stringify(answers))) hiddenNotes += `\n${E.decidedNote()}`
   const skipped = E.skipItems(ctx.pipeline, ctx.state)
   if (skipped.length && ctx.pipeline.steps.some((s: any) => s.stageEnd && ctx.state.finished.includes(s.id))) hiddenNotes += `\n${E.reopenRule(skipped)}`
@@ -1235,6 +1347,15 @@ async function recordAnswerLines($: any, text: string) {
   await $.fs.write(`${ctx.dir}/.bmuz/decisions.md`, E.decisionsMd(out.decisions))
   await saveQuestions($, out.list)
   await journal($, { ev: 'answers', answered: answers.map((a: any) => ({ n: a.n, key: a.key, answer: a.answer })) })
+  // (F242 task 3: a conflict the record check found, answered: its Open Question in the GDD is closed by id)
+  for (const a of answers.filter((x: any) => /^conflict-f-[0-9a-f]{6}$/.test(String(x.key)))) {
+    try {
+      const ran: any = await $.process.run(['node', `${ctx.root}/scripts/record.mjs`, 'answer', JSON.stringify({ key: a.key, answer: a.answer })], { cwd: ctx.dir, timeoutMs: 60000 })
+      await journal($, { ev: 'record.answer', key: a.key, ok: ran?.exitCode === 0, said: String(ran?.stdout ?? '').trim().slice(0, 200) })
+    } catch (err) {
+      await journal($, { ev: 'record.answer', key: a.key, ok: false, said: String(err).slice(0, 200) })
+    }
+  }
   return E.answersNote(answers)
 }
 
@@ -1369,6 +1490,8 @@ async function advance($: any, resume: boolean, opts: { timer?: boolean, go?: bo
       if (opts.go && (await offerNext($, true))) { opts = { ...opts, go: false }; resume = false; continue }
       return
     }
+    // F242: between steps, nothing starts (and the stage doesn't end) while the record check waits for rulings
+    if (!s.current && (await recordTurn($))) return
     let step = s.current ? E.stepById(ctx.pipeline, s.current) : null
     const isRestart = !!step
     if (!step) {
@@ -1572,6 +1695,12 @@ async function stepDone($: any, e: any) {
   // F241 task 10: what this step handed back in earlier rounds ("again") is merged with this one
   const result = E.mergeAgain(ctx.state.againKept && ctx.state.againKept[step.id], fresh)
   if (again === true) return againTo($, step, result)
+  // F242: the step can't end while anything in the record waits for a ruling (no try is used: nothing failed)
+  const hold = E.recordHold(await recordPending($))
+  if (hold) {
+    await journal($, { ev: 'record.hold', step: step.id })
+    return { result: hold }
+  }
   await addQuestions($, step.id, asks)
   // A hand-off step without a good card is not done, the same as a failed done-check (retries, then BLOCKED).
   // The lists are read before anything is settled, so a damaged one refuses the call with nothing half done.
@@ -2144,7 +2273,9 @@ async function decisionTool($: any, e: any) {
   if (!decision) return { deny: 'BMUZ engine: give "decision": what was decided, in a few words.' }
   stepInTurn = true
   const step = ctx.state.current ? E.stepById(ctx.pipeline, ctx.state.current) : null
-  const payload = { decision, said: e.said, cut: e.cut === true || e.cut === 'true', rule: e.rule, answers: e.answers, step: step ? step.id : 'step-in', stage: E.stageOf(ctx.pipeline.id)?.name ?? ctx.pipeline.id }
+  // (F242: "chapters", the ones it touches: their items wait for the record check, queued by gdd.mjs decision)
+  const chapters = (Array.isArray(e.chapters) ? e.chapters : []).map(Number).filter((n: number) => Number.isInteger(n) && n >= 1 && n <= 14)
+  const payload = { decision, said: e.said, cut: e.cut === true || e.cut === 'true', rule: e.rule, answers: e.answers, chapters, step: step ? step.id : 'step-in', stage: E.stageOf(ctx.pipeline.id)?.name ?? ctx.pipeline.id }
   let ran: any = null
   try {
     ran = await $.process.run(['node', `${ctx.root}/scripts/gdd.mjs`, 'decision', JSON.stringify(payload)], { cwd: ctx.dir, timeoutMs: 60000 })
@@ -2161,7 +2292,10 @@ async function decisionTool($: any, e: any) {
   const sid = ctx.state.current || ''
   if (turnSaid.step !== sid) turnSaid = { step: sid, lines: [] }
   turnSaid.lines.push({ id: r.id, text: r.text, ...(e.tool_use_id ? { at: String(e.tool_use_id) } : {}) })
-  return { result: JSON.stringify({ say: r.text, then: `Write exactly the "say" text now, as text in your reply. Then ${carryOnWords('the decision')}` }) }
+  // (F242: what it put in the record waits for rulings: named now, so they're ruled before the step ends)
+  const waiting = await recordPending($)
+  const rule = waiting.length ? ` The record check now waits for your ruling on these (${E.RECORD_TOOL}, before the step can end):\n${E.recordLines(waiting)}\nThen` : ' Then'
+  return { result: JSON.stringify({ say: r.text, then: `Write exactly the "say" text now, as text in your reply.${rule} ${carryOnWords('the decision')}` }) }
 }
 
 async function decidedTool($: any, e: any) {
@@ -2850,6 +2984,7 @@ export const register: Register = on => {
     if (call.tool === E.IDEA_TOOL) return ideaTool($, e)
     if (call.tool === E.DECIDED_TOOL) return decidedTool($, e)
     if (call.tool === E.DECISION_TOOL) return decisionTool($, e)
+    if (call.tool === E.RECORD_TOOL) return recordTool($, e)
     if (call.tool === E.REOPEN_TOOL) return reopenTool($, e)
     if (call.tool === E.PLAN_TOOL) return planTool($, e)
     if (call.tool === E.RESEARCH_TOOL) return researchTool($, e)
@@ -3509,6 +3644,10 @@ export const register: Register = on => {
       const go = pending === 'go'
       pending = null
       await advance($, resume, { go })
+    } else if (!ctx.state.current && ctx.state.recordAsk && !(e as any).isAborted) {
+      // F242: the record check was asked for and the turn ended with items still waiting: asked again (a gate never
+      // treats silence as an answer), up to RECORD_ASKS times, then the run stops and says so
+      await advance($, false)
     } else if (ctx.state.status === 'working') {
       const step = E.stepById(ctx.pipeline, ctx.state.current)
       if (step && step.kind === 'talk') {

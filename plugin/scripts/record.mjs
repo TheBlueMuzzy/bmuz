@@ -98,7 +98,8 @@ export function listItems(text, which = 'all') {
     }
   }
   const pick = it => set === null || (it.kind === 'fixed' ? set.has(it.chapter) : it.in.some(n => set.has(n)))
-  return [...qs.values()].filter(pick).map(({ in: _in, ...it }) => it).concat(fixed.filter(pick))
+  const named = it => ({ ...it, name: it.chapter ? G.chapterName(it.chapter) : null })
+  return [...qs.values()].filter(pick).map(({ in: _in, ...it }) => named(it)).concat(fixed.filter(pick).map(named))
 }
 
 // The chapters whose text a write changed.
@@ -191,7 +192,7 @@ export function applyRulings(text, pending, rulings, by = {}) {
     if (r.ruling === 'conflict') {
       const q = conflictLine(it, r)
       doc = G.addToList(doc, 'Open Questions', [q]).text
-      conflicts.push({ id: it.id, key: `conflict-${it.id}`, chapter: it.chapter, fixed: quoteFixed(it.text), other: unquote(r.other), source: source || 'new material', question: q, qid: questionId(splitTag(q).text) })
+      conflicts.push({ id: it.id, key: `conflict-${it.id}`, chapter: it.chapter, name: G.chapterName(it.chapter), fixed: quoteFixed(it.text), other: unquote(r.other), source: source || 'new material', question: q, qid: questionId(splitTag(q).text) })
     }
     counts[r.ruling] = (counts[r.ruling] || 0) + 1
     ruled.push({ ...it, ruling: r.ruling, ...(clean(r.answer) ? { answer: clean(r.answer) } : {}), ...(clean(r.why) ? { why: clean(r.why) } : {}), ...(clean(r.other) ? { other: unquote(r.other) } : {}), ...(source ? { by: source } : {}), at: day, ...(by.step ? { step: by.step } : {}) })

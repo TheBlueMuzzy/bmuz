@@ -280,7 +280,7 @@ test('stage start: the sweep queues every item of the whole GDD (untagged questi
 
 // ---- the engine's words and the pipeline field ----
 test('engine: "reconciles" names the GDD chapters a step reads material for (1–14, each once); anything else is refused', () => {
-  const ok = { id: 't', version: 1, steps: [{ id: 'a', kind: 'talk', needs: [], reconciles: [8, 9] }, { id: 'b', kind: 'script', needs: ['a'], run: ['node', 'x.mjs'], reconciles: [12] }] }
+  const ok = { id: 't', version: 1, steps: [{ id: 'a', kind: 'talk', needs: [], tools: ['Read'], craft: 'craft/a.md', reconciles: [8, 9] }, { id: 'b', kind: 'script', needs: ['a'], run: ['node', 'x.mjs'], reconciles: [12] }] }
   assert.deepEqual(E.checkPipeline(ok), [])
   for (const bad of [[], [0], [15], ['8'], [8, 8], 'all']) {
     const p = structuredClone(ok)
@@ -304,7 +304,7 @@ test('engine: the record check\'s words name every item with its id and the ruli
   assert.match(auto, /Auto run/)
   assert.match(auto, /never ask/i)
   // a conflict reaches the creative as a numbered card question, both sides quoted
-  const qs = E.conflictQuestions([{ key: 'conflict-f-123456', id: 'f-123456', chapter: 9, fixed: '"Framed - Move another Smuggler’s Evidence token…"', other: 'Deal Gone Wrong', source: 'the V4 Contraband art' }])
+  const qs = E.conflictQuestions([{ key: 'conflict-f-123456', id: 'f-123456', chapter: 9, name: 'Content & Balance', fixed: '"Framed - Move another Smuggler’s Evidence token…"', other: 'Deal Gone Wrong', source: 'the V4 Contraband art' }])
   assert.equal(qs.length, 1)
   assert.equal(qs[0].key, 'conflict-f-123456')
   assert.equal(qs[0].kind, 'choice')
