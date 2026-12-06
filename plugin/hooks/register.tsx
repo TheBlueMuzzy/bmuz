@@ -150,9 +150,10 @@ async function writeWaitFile($: any, sketch: string) {
 function startListener($: any, stepId: string) {
   if (listener) { listener.step = stepId; return }
   const stream: any = $.process.spawn({ argv: ['node', `${ctx.root}/scripts/sketch-listen.mjs`, ctx.dir], cwd: ctx.dir })
-  const me: { step: string, it: any, port?: number, token?: string } = { step: stepId, it: stream[Symbol.asyncIterator]() }
+  const me: { step: string, it: any, port?: number, token?: string, loop?: Promise<void> } = { step: stepId, it: stream[Symbol.asyncIterator]() }
   listener = me
-  void (async () => {
+  // (the loop is kept, so stopping the listener waits for its last journal line instead of leaving a write behind)
+  me.loop = (async () => {
     let buf = ''
     try {
       while (true) {
@@ -207,6 +208,8 @@ async function stopListener($: any, why: string) {
   listener = null
   await quitListener($, me.port, me.token)
   try { void me.it.return?.() } catch (err) { /* ended already */ }
+  // its send.closed lands before send.stop (a write left running after the session or a test ends was refused)
+  if (me.loop) await Promise.race([me.loop, $.clock.sleep(3000)])
   await journal($, { ev: 'send.stop', step: me.step, why })
 }
 
