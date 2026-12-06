@@ -19,6 +19,8 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+// (F242: the record check; it imports this file too, and uses nothing of it while the files load)
+import * as R from './record.mjs'
 
 export const GDD = '.planning/GDD.md'
 export const PAGE = '.planning/project-page.html'
@@ -276,7 +278,7 @@ export function removeFromList(text, list, keep) {
 }
 // Rewrites the chapter lines that match (each chapter through writeChapter, so its marks stay right). fn(line) returns
 // the new line, null to drop it, or the line itself to keep it. Returns { text, chapters: [the ones changed] }.
-function mapChapterLines(text, fn, by) {
+export function mapChapterLines(text, fn, by) {
   let doc = text
   const changed = []
   for (const [n] of CHAPTERS) {
@@ -446,6 +448,9 @@ export function designTabs(dir) {
     const st = stylesHtml()
     if (st) tabs.push({ id: 'ui-styles', title: 'UI styles', html: `<p class="holds">The seven UI styles of the game-ui kit, side by side.</p>${st}` })
   }
+  // (F242) the stage start's record check: every item of the GDD with its ruling (record.mjs table writes it)
+  const check = read('.planning/record-check-all.md')
+  if (check) tabs.push({ id: 'record-check', title: 'Record check', html: `<section class="list">${mdHtml(check.replace(/^# .*\n/, ''))}</section>` })
   const tdd = read(DESIGN_FILES.tdd)
   if (tdd) tabs.push({ id: 'tdd', title: 'TDD', html: `<section class="list">${mdHtml(unmark(tdd).replace(/```[\s\S]*?```/g, ''))}</section>` })
   // (F215) the bug list, as .planning/BUGS.md has it (bugs.mjs writes it)
@@ -666,13 +671,26 @@ if (isMain) {
     if (!what) { console.log(JSON.stringify({ ok: false, say: 'give "decision": what was decided, in a few words' })); process.exit(1) }
     const by = { step: clean(d.step) || 'step-in', stage: clean(d.stage), day: new Date().toISOString().slice(0, 10) }
     const said = clean(d.said)
+    // (F242: the record check's id of the open question it answers closes exactly that one; words are still matched
+    // loosely as before, and whatever they miss, the record check of the chapters it touches rules)
+    const byId = /^q-[0-9a-f]{6}$/.test(clean(d.answers)) ? clean(d.answers) : null
+    const answered = d.answers && !byId ? [d.answers] : []
     const result = d.cut
-      ? { cuts: [{ what, said, rule: d.rule }], answered: d.answers ? [d.answers] : [] }
-      : { decisions: [`${by.day} · ${what}${said ? ` (you said: "${said}")` : ''}`], answered: d.answers ? [d.answers] : [] }
-    const out = applyResult(readFileIn(dir, GDD) || newGdd(), result, null, by)
-    writeFile(dir, GDD, out.text)
+      ? { cuts: [{ what, said, rule: d.rule }], answered }
+      : { decisions: [`${by.day} · ${what}${said ? ` (you said: "${said}")` : ''}`], answered }
+    const before = readFileIn(dir, GDD) || newGdd()
+    const out = applyResult(before, result, null, by)
+    let text = out.text
+    if (byId) {
+      const q = R.listItems(text, 'all').find(i => i.id === byId)
+      if (q) text = addToList(R.closeQuestion(text, byId, by), 'Decisions', [`${by.day} · Answered: ${q.text} → ${what} (you said)`]).text
+    }
+    writeFile(dir, GDD, text)
     writePage(dir)
-    console.log(JSON.stringify({ ok: true, report: out.report, added: out.added }))
+    // (F242: what it changed and the chapters it names wait for the record check's rulings)
+    const chapters = (Array.isArray(d.chapters) ? d.chapters : []).map(Number).filter(n => chapterName(n))
+    const queued = existsSync(join(dir, '.bmuz')) ? R.queue(dir, { before, chapters, source: `decision: ${what}`, step: by.step }) : { added: [], pending: [] }
+    console.log(JSON.stringify({ ok: true, report: out.report, added: out.added, queued: queued.added.length, pending: queued.pending.length }))
   } else if (cmd === 'init') {
     if (!readFileIn(dir, GDD)) writeFile(dir, GDD, newGdd(a))
     writePage(dir)
