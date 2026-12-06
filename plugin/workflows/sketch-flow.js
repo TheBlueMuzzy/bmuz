@@ -26,9 +26,12 @@ const RULES = [
   'Rules:',
   '- Change only the one file named here. Plain HTML, CSS and JavaScript in that one file; nothing loaded from the network.',
   '- The person who plays it is a game designer, not an engineer: on-screen words are short and plain.',
-  '- It must work on a phone (touch) and on a desktop (mouse) at any size.',
   '- Use the Read tool, then the Write tool (the whole file) or the Edit tool. Reply with just the word built.',
 ].join('\n')
+// (the look sketches are phone-sized frames side by side; a page sketch is played the way the GDD's Platform & Play says —
+// F241 task 11, L2: S03 was built with buttons and a Next button for a game played first with a mouse)
+const ANY_SIZE = '- It must work on a phone (touch) and on a desktop (mouse) at any size.'
+const LOOK_RULES = RULES.replace('\n- Use the Read tool', `\n${ANY_SIZE}\n- Use the Read tool`)
 
 phase('Build')
 if (a.mode === 'look') {
@@ -40,7 +43,7 @@ if (a.mode === 'look') {
     `The looks:\n${looks.map((l, i) => `${l.id || String.fromCharCode(65 + i)}: ${l.name}${l.describe ? ` — ${l.describe}` : ''}`).join('\n')}`,
     list(a.refs).length || text(a.refs) ? `The designer's references: ${list(a.refs).map(text).join('; ') || text(a.refs)}` : '',
     'Each frame is a <section data-look="A"> (B, C…) with the look\'s letter and name above it, drawn with CSS shapes, gradients and system fonts (no images, no network), showing the game\'s main pieces at their real size so the designer can judge readability.',
-    RULES,
+    LOOK_RULES,
   ].filter(Boolean).join('\n\n'), { label: 'build the look sketches', phase: 'Build' })
   return { out, looks: looks.length, said: text(said) }
 }
@@ -58,14 +61,28 @@ const jobs = plan.map((x, i) => {
       RULES,
     ].join('\n\n') }
   }
-  return { id, label: `build ${id}`, prompt: [
-    `Build the sketch in ${base}.html. It is a copy of the BMUZ sketch starter: read it first.`,
+  // (F241 task 11: the brief says what to read first — the GDD's rules for this moment, Platform & Play — and how it is played)
+  const page = safe(text(x.file), '.html') ? text(x.file) : `${base}.html`
+  const reads = list(x.reads).map(text).filter(Boolean)
+  const rules = list(x.rules).map(text).filter(Boolean)
+  const core = text(x.kind).toLowerCase() === 'core'
+  const rework = x.rework && typeof x.rework === 'object' ? x.rework : null
+  const how = rework ? list(rework.how).map(text).filter(Boolean) : []
+  const notes = rework ? list(rework.notes).map(text).filter(Boolean) : []
+  const platform = String(x.platform == null ? '' : x.platform).trim()
+  return { id, label: `${rework ? 'rebuild' : 'build'} ${id}`, prompt: [
+    rework ? `Rebuild the sketch in ${page}. Read it first: keep its sketch kit, change what it shows.` : `Build the sketch in ${page}. It is a copy of the BMUZ sketch starter: read it first.`,
     `The sketch: ${id} ${text(x.name)}, for the game "${text(a.game) || 'this game'}". It answers one question: "${text(x.question)}". How we'll know: ${text(x.test) || 'the designer can tell by playing it'}.`,
-    'Read .planning/design/RULEBOOK.md and .planning/GDD.md with the Read tool for what the game is, if they exist.',
-    `Replace the demo (the goo blob: the GOO values, KNOBS, KNOB_HELP and the part marked "The sketch itself (replace this demo)") with a small playable mock of just this question.${knobs.length ? ` Its knobs: ${knobs.join(', ')} (each with a sensible min, max and step and a one-line help in KNOB_HELP).` : ' Give it 2 to 6 knobs that change what the question is about.'} Rename GOO if you like, but keep the knobs in one object.`,
+    reads.length ? `Read these first, before you build anything:\n${reads.map(r => `- ${r}`).join('\n')}` : 'Read .planning/design/RULEBOOK.md and .planning/GDD.md with the Read tool for what the game is, if they exist.',
+    platform ? `Who plays it, and on what (the GDD's Platform & Play):\n${platform}` : '',
+    text(x.input) ? `So it is played with ${text(x.input)}. Build the controls for that, the way the game itself will be played, never buttons standing in for it.` : ANY_SIZE.slice(2),
+    rules.length ? `The rules for this moment, from the GDD:\n${rules.map(r => `- ${r}`).join('\n')}\nThe sketch follows them exactly; where they say nothing, keep it simple and say so on the page.` : '',
+    core ? 'This is the core loop, rough: lay out the board and make one whole turn playable with the real rules. No polish and no feel knobs: it shows whether the loop plays right on a screen.' : '',
+    rework ? `This is a REBUILD: the last version missed. What the creative said: ${notes.join(' / ') || '(see the notes in the sketch list)'}\nHow it works now, as agreed with them:\n${how.map(h => `- ${h}`).join('\n')}` : '',
+    `Replace the demo (the goo blob: the GOO values, KNOBS, KNOB_HELP and the part marked "The sketch itself (replace this demo)") with a small playable mock of just this question.${knobs.length ? ` Its knobs: ${knobs.join(', ')} (each with a sensible min, max and step and a one-line help in KNOB_HELP).` : core ? ' Give it no knobs, or at most 2 that matter to the loop.' : ' Give it 2 to 6 knobs that change what the question is about.'} Rename GOO if you like, but keep the knobs in one object.`,
     'KEEP the sketch kit exactly as it is: the top bar, the Knobs panel, the 3 presets, the "Copy values for Claude" button, the "➤ Send to Claude" button (the block marked "bmuz send" before </body>), the knob help lines and the number boxes, and window.sketch with its readKnobs at the end. Set the <title> to "' + id + ': ' + text(x.name) + '" and the description meta to what to look for when playing.',
     RULES,
-  ].join('\n\n') }
+  ].filter(Boolean).join('\n\n') }
 })
 if (!jobs.length) return { built: 0 }
 const got = await parallel(jobs.map(j => () => agent(j.prompt, { label: j.label, phase: 'Build' })))

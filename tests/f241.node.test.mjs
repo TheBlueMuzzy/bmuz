@@ -180,8 +180,9 @@ test('task 4: a say line may carry a card (done/try/todo); its "try" must name w
 
 test('task 4: Design\'s sketch-play waits for a Send (its "sends"), no "follows", no Played? box', () => {
   const play = E.stepById(DESIGN, 'sketch-play')
-  assert.deepEqual(play.lines, ['design.sketch.played', 'design.sketch.noted', 'design.sketch.got', 'design.sketch.answered', 'design.sketch.sim'])
-  assert.deepEqual(play.sends, { wait: 'design.sketch.played', noted: 'design.sketch.noted', got: 'design.sketch.got', answer: 'design.sketch.answered' })
+  assert.deepEqual(play.lines, ['design.sketch.played', 'design.sketch.noted', 'design.sketch.got', 'design.sketch.answered', 'design.sketch.sim', 'design.sketch.missed', 'design.sketch.rework', 'design.sketch.rework.ok'])
+  // (F241 task 10: and the box for a sketch that missed the mark)
+  assert.deepEqual(play.sends, { wait: 'design.sketch.played', noted: 'design.sketch.noted', got: 'design.sketch.got', answer: 'design.sketch.answered', missed: 'design.sketch.missed' })
   assert.equal(play.follows, undefined)
   assert.deepEqual(E.checkPipeline(DESIGN), [])
   assert.deepEqual(E.sendsProblems(DESIGN, script), [])

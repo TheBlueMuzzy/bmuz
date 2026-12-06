@@ -49,7 +49,8 @@ const write = (dir, rel, text) => { mkdirSync(dirname(join(dir, rel)), { recursi
 const readJson = (dir, rel) => { try { return JSON.parse(G.readFileIn(dir, rel) || 'null') } catch (e) { return null } }
 
 // ---- 3.1 Sketches ----
-// A plan item: { id: "S01", name, question, test, numbers: true|false, knobs: [names] }.
+// A plan item: { id: "S01", name, question, test, numbers: true|false, knobs: [names], kind: "core" | "feel",
+// rules: [the GDD's rules for its moment] } (F241: kind and rules for a page sketch).
 export function sketchPrep(dir, plan, starter = STARTER) {
   const items = listOf(plan).filter(x => x && clean(x.name))
   const sketches = []
@@ -58,6 +59,8 @@ export function sketchPrep(dir, plan, starter = STARTER) {
     const base = `${id}-${slug(x.name)}`
     const numbers = x.numbers === true || /^(yes|true)$/i.test(clean(x.numbers))
     const s = { id, name: clean(x.name), question: clean(x.question), test: clean(x.test), knobs: listOf(x.knobs).map(clean).filter(Boolean), numbers }
+    if (!numbers && KINDS.includes(clean(x.kind).toLowerCase())) s.kind = clean(x.kind).toLowerCase()
+    if (!numbers) s.rules = listOf(x.rules).map(clean).filter(Boolean)
     if (numbers) {
       s.sim = `${SKETCHES}/${base}.sim.mjs`
       if (!existsSync(join(dir, s.sim))) write(dir, s.sim, `// ${id} ${s.name}: a numbers question, answered by simulation instead of a sketch (F227).\n// Question: ${s.question}\n// The sketch flow writes the simulation here. It prints ONE line of JSON last: {"how": "10,000 simulated games", "found": "…"}\nconsole.log(JSON.stringify({ how: 'nothing yet', found: 'the simulation is not written yet' }))\n`)
@@ -111,15 +114,144 @@ export function sketchesCheck(dir) {
   if (!m) return [`there is no ${MANIFEST}`]
   const problems = []
   for (const s of m.sketches || []) {
+    // (F241: a feel sketch waiting for the core loop isn't built yet, and isn't due)
+    if (s.status === 'later') continue
     const path = s.numbers ? s.sim : s.file
     const text = G.readFileIn(dir, path)
     if (!text) { problems.push(`${s.id} ${s.name}: ${path} is missing`); continue }
-    if (fp(text) === s.starterPrint) problems.push(`${s.id} ${s.name}: ${path} is still the starter (nothing built yet)`)
+    if (fp(text) === s.starterPrint) problems.push(`${s.id} ${s.name}: ${path} ${s.rework ? "isn't rebuilt yet (it is the version that missed)" : 'is still the starter (nothing built yet)'}`)
     if (!s.numbers && !text.includes('Copy values for Claude')) problems.push(`${s.id} ${s.name}: the "Copy values for Claude" button is gone`)
     if (!s.numbers && !text.includes(SEND_MARK)) problems.push(`${s.id} ${s.name}: the "➤ Send to Claude" button is gone`)
     if (!s.numbers && /<title>S1: Sketch name<\/title>/.test(text)) problems.push(`${s.id} ${s.name}: the title is still the starter's`)
   }
   return problems
+}
+
+// ---- F241 tasks 8, 9: the order of Design's work ----
+// The plan step's order: [{ part, why, risks: [numbers of the risks in the GDD's chapter 7 this part settles] }].
+export const ORDER_MD = '.planning/design/ORDER.md'
+export const PIPELINE = () => JSON.parse(readFileSync(join(here, '..', 'pipelines', 'design.json'), 'utf8'))
+// Define's risks: chapter 7's lines, numbered from 1 as the card shows them.
+export function risksOf(gddText) {
+  return chapterOf(gddText, 7).split('\n').map(l => l.trim()).filter(l => /^[-*·]\s+/.test(l)).map(l => clean(l.replace(/^[-*·]\s+/, '')))
+}
+// Each part's name, as the welcome and the script call it (the title of its first numbered step).
+export function partTitles(p) {
+  const o = p.steps.find(s => Array.isArray(s.orders))
+  return Object.fromEntries((o ? o.orders : []).map(part => [part, (p.steps.find(s => s.part === part && s.title) || {}).title || part]))
+}
+const numbersOf = v => listOf(v).map(x => Number(String(x).replace(/^\D+/, ''))).filter(n => Number.isInteger(n) && n > 0)
+export function orderCheck(dir, p, order) {
+  const out = E.orderProblems(p, order)
+  if (out.length) return out
+  const items = listOf(order)
+  if (items.some(x => !x || typeof x !== 'object' || !clean(x.why))) out.push('each part needs its "why": one plain line, from this game, saying why it comes where it does')
+  const risks = risksOf(G.readFileIn(dir, G.GDD) || '')
+  const covered = new Set(items.flatMap(x => numbersOf(x && x.risks)))
+  risks.forEach((r, i) => { if (!covered.has(i + 1)) out.push(`risk ${i + 1} ("${r}") isn't settled by any part: name it in the "risks" of the part that settles it`) })
+  for (const n of covered) if (n > risks.length) out.push(`there is no risk ${n} (the GDD's Risks & Unknowns has ${risks.length})`)
+  return out
+}
+// The order, saved for the creative and for every later step to read (each reason, where each risk is settled).
+export function orderText(dir, p, order, changes = []) {
+  const titles = partTitles(p)
+  const items = listOf(order).map(x => (x && typeof x === 'object' ? x : { part: x }))
+  const risks = risksOf(G.readFileIn(dir, G.GDD) || '')
+  const lines = ['# The Order of Work', '', 'Design takes its parts in this order for this game, the riskiest first (F241). The engine keeps the hard rules (a part that needs another comes after it; nothing that is polish before the core loop is played), not the order: say so any time to change it.', '']
+  items.forEach((x, i) => lines.push(`${i + 1}. **${titles[x.part] || x.part}**: ${clean(x.why) || '(no reason given)'}`))
+  lines.push(`${items.length + 1}. **The Build Plan**, then the **Blueprint Review**: always last.`, '', "## Define's risks, and where each gets settled")
+  risks.forEach((r, i) => {
+    const where = items.filter(x => numbersOf(x.risks).includes(i + 1)).map(x => titles[x.part] || x.part)
+    lines.push(`- ${r} → ${where.join(', ') || 'not settled yet'}`)
+  })
+  if (!risks.length) lines.push('- none listed')
+  if (changes.length) lines.push('', '## Changes', ...changes.map(c => `- ${c}`))
+  return lines.join('\n') + '\n'
+}
+export function orderSave(dir, order, changes = [], p = PIPELINE()) {
+  const old = G.readFileIn(dir, ORDER_MD) || ''
+  const kept = (old.split('## Changes')[1] || '').split('\n').map(l => l.trim()).filter(l => l.startsWith('- ')).map(l => l.slice(2))
+  const md = orderText(dir, p, order, [...kept, ...changes])
+  write(dir, ORDER_MD, md)
+  return md
+}
+
+// ---- F241 task 9 (L8): the core loop before feel; task 11 (L2): what a helper reads before it builds ----
+export const KINDS = ['core', 'feel']
+// A sketch list's problems (empty = fine): a page sketch says its kind (core: the core loop, rough and playable; feel: how
+// one moment feels or reads) and the GDD's rules for its moment; a feel sketch only with a core-loop sketch on the list (or
+// one already kept).
+export function sketchPlanCheck(dir, plan) {
+  const items = listOf(plan).filter(x => x && clean(x.name))
+  const out = []
+  const m = readJson(dir, MANIFEST)
+  const coreKept = !!(m && m.coreKept)
+  const page = items.filter(x => !(x.numbers === true || /^(yes|true)$/i.test(clean(x.numbers))))
+  for (const x of page) {
+    const name = `${clean(x.id)} ${clean(x.name)}`.trim()
+    if (!KINDS.includes(clean(x.kind).toLowerCase())) out.push(`${name}: "kind" is "core" (the core loop, rough and playable: the board laid out, one whole turn) or "feel" (how one moment feels or reads)`)
+    if (!listOf(x.rules).map(clean).filter(Boolean).length) out.push(`${name}: "rules" lists the GDD's rules for its moment, quoted (the helper builds from them)`)
+  }
+  const core = page.some(x => clean(x.kind).toLowerCase() === 'core')
+  if (!core && !coreKept) for (const x of page.filter(x => clean(x.kind).toLowerCase() === 'feel')) out.push(`${clean(x.id)} ${clean(x.name)} is a feel sketch, and the core loop hasn't been played and approved yet: put a core-loop sketch first (the board laid out and one whole turn playable); the feel sketches are built once it's kept`)
+  return out
+}
+// Platform & Play, from the GDD (chapter 5), and how a sketch is played because of it.
+export function platformOf(gddText) {
+  const text = chapterOf(gddText, 5)
+  const first = (text.match(/\*\*First:\*\*\s*([^\n]*)/) || [])[1] || ''
+  const where = (text.match(/\*\*Where:\*\*\s*([^\n]*)/) || [])[1] || ''
+  const lead = (first || where).toLowerCase()
+  const phone = /\b(phone|mobile|tablet|touch)\b/
+  const computer = /\b(computer|pc|desktop|laptop|browser|mac|windows|steam)\b/
+  // the first platform decides; "computer; the phone might need too much" is a computer first
+  const firstWord = lead.match(/\b(phone|mobile|tablet|touch|computer|pc|desktop|laptop|browser|mac|windows|steam)\b/)
+  let input
+  if (firstWord && computer.test(firstWord[1])) input = 'a computer with a mouse: drag and drop, click and hover (no on-screen Next or OK buttons for what a drag does), at any window size'
+  else if (firstWord && phone.test(firstWord[1])) input = 'a phone held in the hand: touch, tap and drag with a thumb, big targets, portrait first'
+  else input = 'a phone (touch) and a desktop (mouse) at any size'
+  return { text, input }
+}
+// What to build this round (sketch-due), from the list and sketch-play's answers so far (kept across "again"):
+// the core loop and the numbers first; the feel sketches once a core-loop sketch is kept; a sketch that missed, rebuilt the
+// way agreed. Each brief carries what to read, Platform & Play and the rules for its moment. Returns { due, wave }.
+export function sketchDue(dir) {
+  const m = readJson(dir, MANIFEST)
+  if (!m) return { due: [], wave: 'no' }
+  const state = readState(dir) || {}
+  const kept = (state.againKept && state.againKept['sketch-play']) || {}
+  const answers = listOf(kept.answers).filter(a => a && typeof a === 'object')
+  const answerOf = id => answers.find(a => a.id === id)
+  const gdd = G.readFileIn(dir, G.GDD) || ''
+  const plat = platformOf(gdd)
+  if (m.sketches.some(s => s.kind === 'core' && /^yes\b/i.test(clean((answerOf(s.id) || {}).answer)))) m.coreKept = true
+  m.wave = (Number(m.wave) || 0) + 1
+  const due = []
+  for (const s of m.sketches) {
+    if (s.status === 'due') s.status = 'built' // (played last round)
+    const a = answerOf(s.id)
+    const rework = a && /^rework\b/i.test(clean(a.answer))
+    const fresh = !a && s.status !== 'built'
+    if (rework) s.rework = { how: listOf(a.how).map(clean).filter(Boolean), notes: listOf(a.notes).map(clean).filter(Boolean) }
+    else delete s.rework
+    if (!rework && !(fresh && (s.numbers || s.kind !== 'feel' || m.coreKept))) {
+      if (fresh && s.kind === 'feel') s.status = 'later'
+      continue
+    }
+    s.status = 'due'
+    s.wave = m.wave
+    const path = s.numbers ? s.sim : s.file
+    s.starterPrint = fp(G.readFileIn(dir, path) || '')
+    const reads = [
+      `.planning/GDD.md: chapter 5, Platform & Play (who plays it, and on what)`,
+      `.planning/GDD.md: chapter 8, the Rulebook, and chapter 4, the Core Loop`,
+      ...(existsSync(join(dir, '.planning/design/RULEBOOK.md')) ? ['.planning/design/RULEBOOK.md (the rules as written)'] : []),
+      ...(listOf(s.notes).length ? [`${MANIFEST}: ${s.id}'s "notes" (what the creative said about it)`] : []),
+    ]
+    due.push({ id: s.id, name: s.name, question: s.question, test: s.test, knobs: s.knobs, numbers: !!s.numbers, ...(s.kind ? { kind: s.kind } : {}), rules: listOf(s.rules), file: path, reads, platform: plat.text, input: plat.input, ...(s.rework ? { rework: s.rework } : {}) })
+  }
+  write(dir, MANIFEST, JSON.stringify(m, null, 2) + '\n')
+  return { due, wave: due.length ? 'yes' : 'no' }
 }
 
 // Runs each simulation; what it printed last (a JSON line {how, found}) goes into the list, or why it didn't run.
@@ -343,6 +475,21 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     if (mode === 'sketch-prep') {
       const m = sketchPrep(dir, resultOf(state, 'sketches').plan)
       console.log(`✔ ${MANIFEST}: ${m.sketches.map(s => `${s.id} ${s.numbers ? 'simulation' : 'sketch'}`).join(' · ') || 'nothing to build'}`)
+    } else if (mode === 'order-check' || mode === 'sketch-plan-check') {
+      // (F241: the plan step's and the sketch list's done-checks; the list comes as JSON)
+      let v = null
+      try { v = JSON.parse(rest.join(' ') || 'null') } catch (e) { v = null }
+      const p = mode === 'order-check' ? orderCheck(dir, PIPELINE(), v) : sketchPlanCheck(dir, v)
+      if (p.length) { console.log(`✘ ${p.join('; ')}`); process.exit(1) }
+      console.log(mode === 'order-check' ? '✔ the order keeps the hard rules, and every risk is settled by a part' : '✔ the sketch list is ready to build')
+    } else if (mode === 'order-save') {
+      orderSave(dir, listOf(resultOf(state, 'order').order))
+      G.writePage(dir)
+      console.log(`✔ ${ORDER_MD}`)
+    } else if (mode === 'sketch-due') {
+      const r = sketchDue(dir)
+      console.log(`✔ this round: ${r.due.map(s => `${s.id}${s.rework ? ' (rebuilt)' : ''}`).join(' · ') || 'nothing to build'}`)
+      console.log(JSON.stringify({ results: r }))
     } else if (mode === 'sketches-check') {
       const p = sketchesCheck(dir)
       if (p.length) { console.log(`✘ the sketches aren't built yet: ${p.join('; ')}`); process.exit(1) }
@@ -380,7 +527,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       approved(dir)
       console.log(`✔ ${G.GDD}: the blueprint approved (Decisions, Changes)`)
     } else {
-      throw new Error('use: node design.mjs sketch-prep | sketches-check | send-kit <page> | sketch-keep <id> note|values <text> | sims | gdd <step> <level> [n=level] | tdd-start | plan-write | review-show | approved')
+      throw new Error('use: node design.mjs order-check <json> | order-save | sketch-plan-check <json> | sketch-due | sketch-prep | sketches-check | send-kit <page> | sketch-keep <id> note|values <text> | sims | gdd <step> <level> [n=level] | tdd-start | plan-write | review-show | approved')
     }
   } catch (err) {
     console.log(`✘ ${String(err && err.message ? err.message : err).slice(0, 300)}`)

@@ -1,17 +1,24 @@
 Craft note (design, step "sketch-play" — the script's 3.1 Sketches, Round 1, after building). Each sketch was built by its own helper and is a tab on the project page now. Every sketch page has "Copy values for Claude" and ➤ Send to Claude.
 
-Read .planning/research/sketches/sketches.json: each sketch's "id", "name", "question", "knobs", "file" (its path in the project); a numbers question has "numbers": true and a "result" ({"how", "found"} or {"error"}).
-1. For each sketch that is a page, one at a time (F241: the question is "what values do you like?", so there is no "Played it?" box):
-   a. mcp__bmuz__say {"line": "design.sketch.played", "slots": {"name": "<id> <name>", "question": "<question>", "file": "<file>", "knobs": "<the knobs: commas, then \" and \" before the last (\"Speed, Size and Spin\")>", "sketch": "<id>"}}. It comes back with its card (the engine opens the sketch in their browser and fills its link): write the card exactly as your whole reply and end your turn. BMUZ waits for ➤ Send to Claude; the engine's own message brings the values when they press it.
-      - While it waits, their typed message comes with the engine's note beside it: a paste from "Copy values for Claude" counts as the values (go on to b); anything else is a note, kept with the sketch: say "design.sketch.noted" ("Noted: … Still waiting for ➤ Send to Claude.") and end your turn.
+Read .planning/research/sketches/sketches.json: each sketch's "id", "name", "kind" ("core" or "feel"), "question", "knobs", "file" (its path in the project), "status" and "notes"; a numbers question has "numbers": true and a "result" ({"how", "found"} or {"error"}). This round shows the sketches whose "status" is "due" (just built or rebuilt); "later" ones are feel sketches waiting for the core loop to be kept; "built" ones were played in an earlier round.
+1. For each "due" sketch that is a page, one at a time, the core loop first (F241: the question is "what values do you like?", so there is no "Played it?" box):
+   a. mcp__bmuz__say {"line": "design.sketch.played", "slots": {"name": "<id> <name>", "question": "<question>", "file": "<file>", "knobs": "<the knobs: commas, then \" and \" before the last (\"Speed, Size and Spin\"); a core loop with none: \"the pieces: play one whole turn\">", "sketch": "<id>"}}. It comes back with its card (the engine opens the sketch in their browser first and fills its link): write the card exactly as your whole reply and end your turn. BMUZ waits for ➤ Send to Claude; the engine's own message brings the values when they press it.
+      - While it waits, their typed message comes with the engine's note beside it: a paste from "Copy values for Claude" counts as the values (go on to b); a note that likes it or asks for a tweak is kept with the sketch: say "design.sketch.noted" ("Noted: … Still waiting for ➤ Send to Claude.") and end your turn.
+      - A note that says it missed the mark (off, not useful, the wrong shape, not how the game works, needs a rework), or asks to move on: never "Still waiting". Say "design.sketch.missed" for it and ask the box (no values or ➤ Send needed: it ends the wait). Go on to c.
    b. With the values (the engine's message says so): mcp__bmuz__say {"line": "design.sketch.got", "slots": {"sketch": "<id>", "values": "<the words the engine gave>"}}, then mcp__bmuz__say {"line": "design.sketch.answered", "slots": {"sketch": "<id>"}} and ask the box.
       - "Yes, keep these values": keep it, with the values.
-      - "Partly": {"wait": true}; their next message says what's off. Note it (the sketch is rebuilt in round 2).
-      - "No, it didn't answer it": it goes back to Open Questions.
+      - "Partly": {"wait": true}; their next message says what's off; then talk it through as in c (the rework).
+      - "No, it didn't answer it": ask "design.sketch.missed" for it (c).
       - "Something to add": {"wait": true}; their next message is a note: keep it with the sketch, then ask the box again.
+   c. It missed ("design.sketch.missed"):
+      - "Rework it": think through how it should work, grounded in the GDD (its rules for this moment, chapter 8, the rulebook, Platform & Play: a computer-first game is played with a mouse, drag and drop) and in their own words (the sketch's notes). Say mcp__bmuz__say {"line": "design.sketch.rework", "slots": {"sketch": "<id>", "how": ["<how it works now, one plain line each>", …]}} (long: a turn of its own), then "design.sketch.rework.ok" and ask its box. "Change it": {"wait": true}, their next message says what; change the "how", say it again with the box. "Yes, rebuild it": it is rebuilt after this round (answer "rework"). "Move on": answer "no".
+      - "Move on": answer "no"; it goes back to Open Questions, with their notes.
+      - "Something to add": {"wait": true}; keep the note, ask the box again.
 2. For each numbers question with a result: say "design.sketch.sim" with "name" = "<id> <name>", "how" = result.how, "found" = result.found. One without a result ("error"): it goes to Open Questions, with why, and nothing is said about it.
+3. Another round (F241, B010): hand back "again": true when a sketch is to be reworked, or when the core loop was kept this round and feel sketches are "later": the engine goes back, the helpers rebuild or build them (each reading the GDD's rules for its moment and Platform & Play first), and this step shows them. Everything handed back now is kept and merged with the next round. Never "again" for anything else.
 
 Hand back:
-- "answers": [{"id": "S01", "answer": "yes" or "partly" or "no" or "simulated", "values": <the values the engine gave, or "">, "change": "<what's off, for partly>", "notes": ["<each note they typed about it>"]}]
+- "answers": [{"id": "S01", "answer": "yes" or "partly" or "no" or "rework" or "simulated", "values": <the values the engine gave, or "">, "how": ["<for rework: how it works now, as agreed>"], "change": "<what's off, for partly>", "notes": ["<each note they typed about it>"]}]
 - "decisions": "<id> <name>: kept — <what it showed, and the values in a few words>" for each yes, and "<id> <name>: simulated — <found>" for each simulation ([] when none)
-- "questions": "<id> <name>: <the question>, still open (<why>)" for each no, and for each partly ([] when none)
+- "questions": "<id> <name>: <the question>, still open (<why>)" for each no and each partly, and "<id> <name>: waits for the core loop to be kept" for each feel sketch still "later" when there is no next round ([] when none)
+- "again": true only as in 3

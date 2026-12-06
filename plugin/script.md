@@ -645,6 +645,23 @@ The concept is locked. Now we work the game out in detail, in two halves.
 
 This is the longest stage, usually a few sittings. The rulebook is the heart of it and gets rewritten many times; that's how good rulebooks are made. You can stop after any step, and everything is saved.
 
+## design.order · say · added
+**The Order of Work**
+I've read what {game} already has: {has}. Here's the order I'd take Design in, the riskiest part first, and why:
+{order#}
+Then **The Build Plan** and the **Blueprint Review**, always last.
+Define's risks, and where each gets settled:
+{risks}
+
+## design.order.ok · box · added
+? Work in this order?
+header: Order
+- Yes, this order
+- Change it — next, tell me what
+
+## design.order.changed · say · added
+New order of work: {order}. It's saved in .planning/design/ORDER.md, with why.
+
 ## design.sketches · say
 **Sketches, Round 1**
 Time to build the sketches on your list. A reminder: these are only sketches, small throwaway pages that each answer one question. We won't build the game from them, only from what they prove.
@@ -680,6 +697,24 @@ header: Answered?
 - Partly — next, tell me what's off
 - No, it didn't answer it
 - Something to add — next, type it
+
+## design.sketch.missed · box · added
+? {sketch} missed the mark. What next?
+header: Missed
+- Rework it — I'll say how I'd rebuild it first, from the GDD and your notes
+- Move on — no values needed; it goes back to Open Questions
+- Something to add — next, type it
+
+## design.sketch.rework · say · added
+Here's how I'd rebuild {sketch}, from the GDD and what you said:
+{how}
+
+## design.sketch.rework.ok · box · added
+? Rebuild {sketch} this way?
+header: Rebuild
+- Yes, rebuild it
+- Change it — next, tell me what
+- Move on — no rebuild; it goes back to Open Questions
 
 ## design.sketch.sim · say
 {name} is a numbers question, so I ran {how} instead of a sketch: {found}.
@@ -1334,7 +1369,7 @@ Logged as a bug: {bug}. It doesn't block what we're doing, so I'll fix it {when}
 Logged as a bug: {bug}. It blocks what we're doing, so I'll fix it now.
 
 ## bug.engine · say · added
-That's a bug in BMUZ itself, not in your game: {bug}. It's on BMUZ's own bug list now and gets fixed there, so we carry on.
+That one's on BMUZ: it couldn't {failed}. It's logged as {bug} on BMUZ's own bug list and gets fixed there, so we carry on.
 
 ## bug.often · box · added
 ? Does it happen every time, or just once?
