@@ -369,8 +369,8 @@ export function planOrder(p, state) {
 
 // What is wrong with an order for the parts (empty = fine): every part the plan step lists, once, nothing else; and the hard
 // rules, which are the steps' own needs: a part whose step needs a step of another part comes after that part (Design:
-// Scope & Risks' second pass after the rulebook; Look & Sound, which is polish, after the sketches where the core loop is
-// played).
+// Scope & Risks' second pass after the rulebook, the content and Change Over Time; Screens & Menus after the rulebook).
+// (F241 core first: the core loop is played before the order is set at all, so Look & Sound needs no part of it.)
 export function orderProblems(p, order) {
   const o = p.steps.find(s => isList(s.orders))
   if (!o) return ['this stage has no plan step']
@@ -519,13 +519,17 @@ export function stepById(p, id) {
 }
 
 // The first step not yet finished whose needs are all finished. (F241 task 8: once the plan step has put the parts in order,
-// a ready step of an earlier part comes first; steps of no part, like the plan itself, before any part's.)
+// a ready step of an earlier part comes first; steps of no part, like the plan itself, before any part's. F241 core first
+// review: a part already started — a step of it run, not skipped — runs whole before a part not started, so an old state
+// whose order put a newer part first never jumps into it from the middle of another.)
 export function nextStep(p, state) {
   const ready = p.steps.filter(s => !state.finished.includes(s.id) && (s.needs || []).every(n => state.finished.includes(n)))
   if (!ready.length) return null
   const order = planOrder(p, state)
   if (!order) return ready[0]
-  const rank = s => (!s.part ? -1 : order.includes(s.part) ? order.indexOf(s.part) : order.length)
+  const ran = new Set(p.steps.filter(s => s.part && state.finished.includes(s.id) && !(state.skipped || []).includes(s.id)).map(s => s.part))
+  const at = part => (order.includes(part) ? order.indexOf(part) : order.length)
+  const rank = s => (!s.part ? -1 : ran.has(s.part) ? at(s.part) : order.length + 1 + at(s.part))
   return ready.reduce((best, s) => (rank(s) < rank(best) ? s : best), ready[0])
 }
 
@@ -557,7 +561,30 @@ export function movedBack(p, state) {
   if (!state || !state.current) return null
   const s = stepById(p, state.current)
   if (!s || (s.needs || []).every(n => (state.finished || []).includes(n))) return null
-  return { ...state, current: null, status: 'idle', startedAt: null, ask: null, opened: null, boxes: [], sketchWait: null }
+  return { ...state, current: null, status: 'idle', startedAt: null, blocked: null, ask: null, opened: null, boxes: [], sketchWait: null }
+}
+
+// F241 core first review (main's ruling, 2026-12-06): a state made on an older pipeline may have finished steps that need a
+// step the newer pipeline put in under them (Sirius Smugglers: sketch-due under sketch-build; a finished order of work
+// over the core loop's whole round). Those steps count as done (skipped, like a wrap: they hand back nothing), so the
+// project carries on where it was and never goes back into work it already passed. Only steps a FINISHED step needs,
+// directly or through other such steps; the current one stays. Returns { state, skipped, empties } or null.
+export function settleOld(p, state) {
+  if (!state || !Array.isArray(state.finished)) return null
+  const finished = new Set(state.finished)
+  const under = new Set()
+  const walk = id => {
+    for (const n of (stepById(p, id) || {}).needs || []) {
+      if (finished.has(n) || under.has(n) || n === state.current || !stepById(p, n)) continue
+      under.add(n)
+      walk(n)
+    }
+  }
+  for (const id of state.finished) walk(id)
+  if (!under.size) return null
+  const skipped = p.steps.map(s => s.id).filter(id => under.has(id))
+  const empties = wrapEmpties(p, state, skipped)
+  return { state: applyWrap(state, skipped, empties), skipped, empties }
 }
 
 // A step's result kept across "again", merged with the next one: a list of { id } items by id (the later one wins: S03's

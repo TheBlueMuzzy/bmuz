@@ -83,7 +83,8 @@
       "sends": { "wait": "design.sketch.played", "noted": "design.sketch.noted", "got": "design.sketch.got", "answer": "design.sketch.answered", "missed": "design.sketch.missed" },
       "craft": "craft/design-sketch-play.md",
       "results": ["answers"],
-      "againTo": "sketch-due"
+      "againTo": "sketch-due",
+      "done": { "type": "script-ok", "run": ["node", "{plugin}/scripts/design.mjs", "core-check", "{answers}"] }
     },
     {
       "id": "sketch-play-gdd",
@@ -151,7 +152,7 @@
       "when": "{build}",
       "description": "What to build this round: the variation sketches; one that missed, rebuilt the way agreed. Each brief carries what to read and Platform & Play",
       "run": ["node", "{plugin}/scripts/design.mjs", "sketch-due", "variation-play"],
-      "results": ["due", "wave"],
+      "results": ["vdue", "vwave"],
       "writes": [".planning/research/sketches/sketches.json"]
     },
     {
@@ -159,12 +160,12 @@
       "kind": "flow",
       "part": "sketches",
       "needs": ["variation-due"],
-      "when": "{wave}",
+      "when": "{vwave}",
       "no": "3.1",
       "title": "Sketches, Round 1",
       "description": "One fresh helper per sketch due this round builds (or rebuilds) it, after reading the GDD's rules for its moment and Platform & Play (they decide nothing)",
       "workflow": "bmuz:sketch-flow",
-      "args": { "plan": "{due}", "dir": ".planning/research/sketches" },
+      "args": { "plan": "{vdue}", "dir": ".planning/research/sketches" },
       "agentTools": ["Read", "Write", "Edit", "Glob", "StructuredOutput"],
       "timeoutMs": 1800000,
       "done": { "type": "script-ok", "run": ["node", "{plugin}/scripts/design.mjs", "sketches-check"] }

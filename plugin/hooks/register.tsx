@@ -2758,6 +2758,13 @@ export const register: Register = on => {
     if (ctx.baseline) await journal($, { ev: 'baseline', why: 'the journal was empty; this state file is the starting point', state: ctx.state })
     // F241 core first (2026-12-06): a step made current on an older pipeline that now needs a step that hasn't run (Design's
     // order of work, now after the core loop) is put back between steps; the steps it needs run first, finished work stays.
+    // (review, main's ruling: steps a newer pipeline put in under finished work count as done, journaled as a wrap so the
+    // rebuild ends the same; the project never goes back into work it already passed)
+    const old = E.settleOld(ctx.pipeline, ctx.state)
+    if (old) {
+      await journal($, { ev: 'wrap', step: ctx.state.current ?? null, skipped: old.skipped, empties: old.empties, why: 'made on an older pipeline: these steps were added under work already finished, so they count as done' })
+      ctx.state = old.state
+    }
     const moved = E.movedBack(ctx.pipeline, ctx.state)
     if (moved) {
       await journal($, { ev: 'step.moved', step: ctx.state.current, why: `step "${ctx.state.current}" now needs ${(E.stepById(ctx.pipeline, ctx.state.current).needs || []).filter((n: string) => !ctx.state.finished.includes(n)).map((n: string) => `"${n}"`).join(', ')} first (the pipeline changed since it started): put back between steps` })

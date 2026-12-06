@@ -190,10 +190,30 @@ function answersOf(state, playId) {
 }
 // The core-loop page's ids (sketches.json, kind "core").
 const coreIds = dir => new Set(listOf((readJson(dir, MANIFEST) || {}).sketches).filter(s => s && s.kind === 'core').map(s => s.id))
-// Played: the creative answered the core-loop page (kept it, or said it missed and moved on: their call).
+// Played: the creative answered the core-loop page (kept it, or said it missed and moved on: their call). A list made
+// before core first has no core page (its sketches have no kind: they count as feel): its finished sketch round is
+// taken as the core round (main's ruling, 2026-12-06: old states carry on, they never go back into it).
 export function corePlayed(dir, state = readState(dir)) {
   const ids = coreIds(dir)
+  if (!ids.size) return !!(state && listOf(state.finished).includes(CORE_PLAY))
   return answersOf(state, CORE_PLAY).some(a => ids.has(a.id) && clean(a.answer))
+}
+// sketch-play's done-check (review 2): the core-loop page has its answer before the step ends — "yes" (kept), "partly",
+// or "no" (it missed and the creative chose to move on); a rework goes back with "again". answers = the step's hand-back
+// (merged with the rounds before). Empty = fine.
+export function coreCheck(dir, answers) {
+  const m = readJson(dir, MANIFEST)
+  const cores = listOf(m && m.sketches).filter(s => s && s.kind === 'core')
+  const all = listOf(answers).filter(a => a && typeof a === 'object')
+  const out = []
+  for (const s of cores) {
+    const a = all.filter(x => clean(x.id) === s.id).pop()
+    const said = clean(a && a.answer).toLowerCase()
+    if (!said) out.push(`${s.id} ${s.name} (the core loop) hasn't been answered: hand back its answer in "answers" — "yes" (kept), "partly", or "no" (it missed and the creative chose to move on); the order of work is set from it`)
+    else if (/^rework\b/.test(said)) out.push(`${s.id} ${s.name} (the core loop) is to be reworked: hand back "again": true with its "how", so it is rebuilt and played again`)
+    else if (!/^(yes|partly|no)\b/.test(said)) out.push(`${s.id} ${s.name} (the core loop): its answer is "yes", "partly" or "no", not "${said}"`)
+  }
+  return out
 }
 // Kept: "yes" on the core-loop page (or sketches.json says so).
 export function coreKeptIn(dir, state = readState(dir)) {
@@ -288,10 +308,15 @@ export function platformOf(gddText) {
 // way agreed. Each brief carries what to read, Platform & Play and the rules for its moment. Returns { due, wave }.
 // play (F241 core first): the step that plays this round (sketch-play: the core loop; variation-play: the variation round,
 // where a sketch the core-loop round already played is never built again).
+// (review 1: the variation round hands back its own keys, vdue / vwave, so the core round's "wave" never builds for it; and
+// a variation round whose list said "build": "no" builds nothing, whatever runs it)
 export function sketchDue(dir, play = CORE_PLAY) {
+  const [kDue, kWave] = play === CORE_PLAY ? ['due', 'wave'] : ['vdue', 'vwave']
+  const out = (due, wave) => ({ [kDue]: due, [kWave]: wave })
   const m = readJson(dir, MANIFEST)
-  if (!m) return { due: [], wave: 'no' }
+  if (!m) return out([], 'no')
   const state = readState(dir) || {}
+  if (play !== CORE_PLAY && !/^(yes|true)\b/i.test(clean(resultOf(state, 'variations').build))) return out([], 'no')
   const kept = (state.againKept && state.againKept[play]) || {}
   const answers = listOf(kept.answers).filter(a => a && typeof a === 'object')
   const answerOf = id => answers.find(a => a.id === id)
@@ -309,8 +334,9 @@ export function sketchDue(dir, play = CORE_PLAY) {
     const fresh = !a && s.status !== 'built' && !playedBefore.has(s.id)
     if (rework) s.rework = { how: listOf(a.how).map(clean).filter(Boolean), notes: listOf(a.notes).map(clean).filter(Boolean) }
     else delete s.rework
-    if (!rework && !(fresh && (s.numbers || s.kind !== 'feel' || m.coreKept))) {
-      if (fresh && s.kind === 'feel') s.status = 'later'
+    // (review 3: a sketch with no kind, from a list made before core first, counts as feel)
+    if (!rework && !(fresh && (s.numbers || s.kind === 'core' || m.coreKept))) {
+      if (fresh && !s.numbers) s.status = 'later'
       continue
     }
     s.status = 'due'
@@ -326,7 +352,7 @@ export function sketchDue(dir, play = CORE_PLAY) {
     due.push({ id: s.id, name: s.name, question: s.question, test: s.test, knobs: s.knobs, numbers: !!s.numbers, ...(s.kind ? { kind: s.kind } : {}), rules: listOf(s.rules), file: path, reads, platform: plat.text, input: plat.input, ...(s.rework ? { rework: s.rework } : {}) })
   }
   write(dir, MANIFEST, JSON.stringify(m, null, 2) + '\n')
-  return { due, wave: due.length ? 'yes' : 'no' }
+  return out(due, due.length ? 'yes' : 'no')
 }
 
 // Runs each simulation; what it printed last (a JSON line {how, found}) goes into the list, or why it didn't run.
@@ -562,13 +588,20 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       const p = mode === 'order-check' ? orderCheck(dir, PIPELINE(), v) : sketchPlanCheck(dir, v, round)
       if (p.length) { console.log(`✘ ${p.join('; ')}`); process.exit(1) }
       console.log(mode === 'order-check' ? '✔ the order keeps the hard rules, and every risk is settled by a part' : '✔ the sketch list is ready to build')
+    } else if (mode === 'core-check') {
+      // (review 2: sketch-play's done-check — the core-loop page answered before the step ends)
+      let v = null
+      try { v = JSON.parse(rest.join(' ') || 'null') } catch (e) { v = null }
+      const p = coreCheck(dir, v)
+      if (p.length) { console.log(`✘ ${p.join('; ')}`); process.exit(1) }
+      console.log('✔ the core loop has its answer')
     } else if (mode === 'order-save') {
       orderSave(dir, listOf(resultOf(state, 'order').order), listOf(resultOf(state, 'order').changes))
       G.writePage(dir)
       console.log(`✔ ${ORDER_MD}`)
     } else if (mode === 'sketch-due') {
       const r = sketchDue(dir, rest[0] || 'sketch-play')
-      console.log(`✔ this round: ${r.due.map(s => `${s.id}${s.rework ? ' (rebuilt)' : ''}`).join(' · ') || 'nothing to build'}`)
+      console.log(`✔ this round: ${(r.due || r.vdue).map(s => `${s.id}${s.rework ? ' (rebuilt)' : ''}`).join(' · ') || 'nothing to build'}`)
       console.log(JSON.stringify({ results: r }))
     } else if (mode === 'sketches-check') {
       const p = sketchesCheck(dir)

@@ -391,9 +391,11 @@ test('core first: variation sketches are the "sketches" part, listed after the c
   const m = D.sketchPrep(dir, feel, join(plugin, 'templates', 'sketch-send.html'), { append: true })
   assert.deepEqual(m.sketches.map(s => s.id), ['S01', 'S02', 'S04'])
   const st = coreState('yes')
-  writeFileSync(join(dir, '.bmuz', 'state.json'), JSON.stringify(st))
+  writeFileSync(join(dir, '.bmuz', 'state.json'), JSON.stringify({ ...st, resultsBy: { ...st.resultsBy, variations: { plan: feel, build: 'yes' } } }))
+  // (review 1: the variation round's own keys)
   const w = D.sketchDue(dir, 'variation-play')
-  assert.deepEqual(w.due.map(s => s.id), ['S02', 'S04'])
+  assert.deepEqual(w.vdue.map(s => s.id), ['S02', 'S04'])
+  assert.equal(w.vwave, 'yes')
 })
 
 test('core first: a project mid-Design on the old pipeline loads: a step whose needs moved ahead of it is put back, and a rework never drops work already done', () => {

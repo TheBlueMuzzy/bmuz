@@ -3,7 +3,7 @@
 From ARCHITECTURE.md "How we get sure" (framework repo, `.planning/research/bmuz-vision/`). Three kinds of test:
 - **node**: no Claude, `npm run test:node` (in `check:fast`)
 - **plugin**: the real hooks over a fake project, `claude plugin test plugin` (in `check:fast`)
-- **headless**: real Claude sessions, `node tests/headless.mjs [scenario]` (~10 min, haiku; not in check:fast)
+- **headless**: real Claude sessions, `node tests/headless.mjs [scenario]` (~10 min, haiku; not in check:fast). Design opens with the core loop (F241 core first), which only a person can play: a Design scenario gets past it only as a test run (`BMUZ_TEST=1`, the engine presses ➤ Send itself) with `testAnswers` for `sketch-play`; an unattended auto run stops there by design.
 - **live**: needs a person at a real window; listed for the live re-check (F211 task 7)
 
 | # | Check | node | plugin | headless | live |
