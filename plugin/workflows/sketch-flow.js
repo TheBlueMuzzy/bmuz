@@ -5,7 +5,7 @@ export const meta = {
   phases: [{ title: 'Build', detail: 'one helper per sketch, each alone, writing only its own file' }],
 }
 
-// The design: the approved script's 3.1 Sketches, Round 1 ("each sketch is built … and added as a tab on the project
+// The design: the approved script's 3.1 Variation Sketches ("each sketch is built … and added as a tab on the project
 // page"; "a question about numbers or odds gets a simulation or the math instead of a sketch") and 3.7 Look & Sound
 // ("look sketches, side by side at real phone size"). Rules from the /sketch skill: start from the starter, keep its
 // sketch kit (knobs panel, presets, "Copy values for Claude", the help lines and number boxes); one mechanic per

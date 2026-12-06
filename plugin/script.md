@@ -626,12 +626,12 @@ header: Lock
 
 # Stage 3 · Design
 
-## design.welcome · say
+## design.welcome · say · added
 **Welcome to Design**
-The concept is locked. Now we work the game out in detail, in two halves.
+The concept is locked. Now we work the game out in detail. First, always: **The Core Loop**, one rough page of the whole game you can play. What you find playing it decides the order of the rest, riskiest first.
 
 **The game itself**
-1. **Sketches**: we build the sketches on your list and play them
+1. **Variation Sketches**: small pages that each test one moment, from what playing the loop showed
 2. **The Rulebook**: the rules, written like a real rulebook
 3. **Content & Balance**: every card, unit, ability and number, in tables
 4. **Change Over Time**: what changes within a game and between games
@@ -666,8 +666,8 @@ header: Order
 ## design.order.changed · say · added
 New order of work: {order}. It's saved in .planning/design/ORDER.md, with why.
 
-## design.sketches · say
-**Sketches, Round 1**
+## design.sketches · say · added
+**Variation Sketches**
 Time to build the sketches on your list. A reminder: these are only sketches, small throwaway pages that each answer one question. We won't build the game from them, only from what they prove.
 
 ## design.sketches.list · say

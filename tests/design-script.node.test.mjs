@@ -23,7 +23,7 @@ test('the pipeline is the script\'s Stage 3: the welcome, then 3.1–3.10 in ord
   assert.deepEqual(E.checkLines(P, script), [])
   const titled = [...new Map(P.steps.filter(s => s.no).map(s => [s.no, s.title])).entries()]
   // (F241: the Order of Work comes right after the welcome, unnumbered like it; the parts after it run in its order)
-  assert.deepEqual(titled, [['3.0', 'The Order of Work'], ['3.1', 'Sketches, Round 1'], ['3.2', 'The Rulebook'], ['3.3', 'Content & Balance'], ['3.4', 'Change Over Time'], ['3.5', 'Scope & Risks, Second Pass'], ['3.6', 'Players & Opponents'], ['3.7', 'Look & Sound'], ['3.8', 'Screens & Menus'], ['3.9', 'The Build Plan'], ['3.10', 'Blueprint Review']])
+  assert.deepEqual(titled, [['3.0', 'The Order of Work'], ['3.1', 'Variation Sketches'], ['3.2', 'The Rulebook'], ['3.3', 'Content & Balance'], ['3.4', 'Change Over Time'], ['3.5', 'Scope & Risks, Second Pass'], ['3.6', 'Players & Opponents'], ['3.7', 'Look & Sound'], ['3.8', 'Screens & Menus'], ['3.9', 'The Build Plan'], ['3.10', 'Blueprint Review']])
   const said = new Set([...P.steps.flatMap(s => s.lines || []), ...P.steps.filter(s => s.line).map(s => s.line)])
   // composed by a script from script.md and shown word for word, not said by Claude
   const composed = ['design.rulebook.done', 'design.plan.how', 'design.plan.roadmap', 'design.review', 'design.order.changed'] // (F241: the last one is the engine's, said when the order changes mid-stage)
