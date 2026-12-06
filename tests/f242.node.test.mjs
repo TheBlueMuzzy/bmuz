@@ -148,8 +148,8 @@ test('Sirius miss (c): a Fixed line ruled "conflict" (both sides quoted) becomes
   assert.ok(line, open.join('\n'))
   assert.match(line, /the V4 Contraband art says "Deal Gone Wrong"\. Which holds\? \(Content & Balance\)$/)
   assert.ok(G.readGdd(out.text)[9].text.includes('Fixed: "Framed - Move another Smuggler'))
-  // the conflict's question is itself an item of chapter 9 from now on
-  assert.ok(R.listItems(out.text, [9]).some(i => i.kind === 'question' && i.text.startsWith('Conflict: the GDD says "Framed')))
+  // (review fix 10) the conflict's question is the creative's: never an item for Claude to rule
+  assert.ok(!R.listItems(out.text, [9]).some(i => i.kind === 'question' && i.text.startsWith('Conflict: the GDD says "Framed')))
 })
 
 test('rulings: by id only, each kind its own rulings, answered needs the answer, moot its why, conflict the other side; one bad ruling applies nothing', () => {
@@ -231,9 +231,10 @@ test('CLI: a conflict answered on the card closes its Open Question by id, with 
     const framed = JSON.parse(readFileSync(join(dir, '.bmuz', 'record.json'), 'utf8')).pending.find(p => p.text.startsWith('"Framed - '))
     let r = cli(dir, 'rule', JSON.stringify({ rulings: [{ id: framed.id, ruling: 'conflict', other: 'Deal Gone Wrong', source: 'the V4 Contraband art' }] }))
     assert.equal(r.out.conflicts.length, 1)
-    assert.equal(r.out.conflicts[0].key, `conflict-${framed.id}`)
+    assert.match(r.out.conflicts[0].key, new RegExp(`^conflict-${framed.id}-[0-9a-f]{6}$`))
+    const key = r.out.conflicts[0].key
     assert.ok(G.readList(readFileSync(join(dir, '.planning', 'GDD.md'), 'utf8'), 'Open Questions').some(o => o.startsWith('Conflict: the GDD says "Framed')))
-    r = cli(dir, 'answer', JSON.stringify({ key: `conflict-${framed.id}`, answer: 'the art: Deal Gone Wrong' }))
+    r = cli(dir, 'answer', JSON.stringify({ key, answer: 'the art: Deal Gone Wrong' }))
     assert.equal(r.code, 0, r.stdout)
     const gdd = readFileSync(join(dir, '.planning', 'GDD.md'), 'utf8')
     assert.ok(!G.readList(gdd, 'Open Questions').some(o => o.startsWith('Conflict: the GDD says "Framed')))

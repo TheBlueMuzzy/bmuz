@@ -394,7 +394,8 @@ function mdHtml(md) {
     const l = raw.trimEnd()
     if (/^\|.*\|$/.test(l.trim())) {
       if (list) { out.push('</ul>'); list = false }
-      const cells = l.trim().slice(1, -1).split('|').map(c => c.trim())
+      // (F242 review fix 12: "\|" is a "|" inside a cell, as GitHub reads it)
+      const cells = l.trim().slice(1, -1).split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, '|'))
       if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue
       table = table || []
       table.push(cells)
@@ -681,16 +682,22 @@ if (isMain) {
     const before = readFileIn(dir, GDD) || newGdd()
     const out = applyResult(before, result, null, by)
     let text = out.text
+    // (review fix 12: an id that isn't an open question any more is said, never passed over in silence)
+    let closed = null
+    let stale = null
     if (byId) {
-      const q = R.listItems(text, 'all').find(i => i.id === byId)
-      if (q) text = addToList(R.closeQuestion(text, byId, by), 'Decisions', [`${by.day} · Answered: ${q.text} → ${what} (you said)`]).text
+      closed = R.listItems(text, 'all').find(i => i.id === byId) || null
+      if (closed) text = addToList(R.closeQuestion(text, byId), 'Decisions', [`${by.day} · Answered: ${closed.text} → ${what} (you said)`]).text
+      else stale = `${byId} isn't an open question in the GDD (already closed, or not an id the record check gave): nothing was closed by it`
     }
     writeFile(dir, GDD, text)
     writePage(dir)
     // (F242: what it changed and the chapters it names wait for the record check's rulings)
     const chapters = (Array.isArray(d.chapters) ? d.chapters : []).map(Number).filter(n => chapterName(n))
     const queued = existsSync(join(dir, '.bmuz')) ? R.queue(dir, { before, chapters, source: `decision: ${what}`, step: by.step }) : { added: [], pending: [] }
-    console.log(JSON.stringify({ ok: true, report: out.report, added: out.added, queued: queued.added.length, pending: queued.pending.length }))
+    // (the question it closed is ruled: it doesn't wait for a ruling it already has)
+    if (closed && existsSync(join(dir, '.bmuz'))) R.noteAnswered(dir, closed, what)
+    console.log(JSON.stringify({ ok: true, report: out.report, added: out.added, queued: (queued.added || []).length, pending: (queued.pending || []).length - (closed && (queued.pending || []).some(p => p.id === closed.id) ? 1 : 0), ...(stale ? { stale } : {}) }))
   } else if (cmd === 'init') {
     if (!readFileIn(dir, GDD)) writeFile(dir, GDD, newGdd(a))
     writePage(dir)
