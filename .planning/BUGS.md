@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 8 (P0 0 · P1 3 · P2 2 · P3 3)
+Open: 7 (P0 0 · P1 2 · P2 2 · P3 3)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -48,13 +48,13 @@ Decision journal line can take its step from the payload
 Steps: 1. Record a decision whose payload carries its own step field 2. Read the decision line in .bmuz/journal.jsonl · Expected: The decision line names the step BMUZ was on · Actual: register.tsx:1993 writes step and then spreads payload after it, so a step in the payload overwrites the current step (TypeScript flags TS2783). Found by the editor during F241, from commit 0691e3cd; not seen going wrong live · How often: not seen live
 <!-- /bmuz bug:b009 -->
 
-### B010 · P1 · open · found 2026-12-06 in Sirius Smugglers, Design · 1 of 10 · Sketches, Round 1
+## Fixed (newest first)
+### B010 · P1 · fixed 2026-12-06 · found 2026-12-06 in Sirius Smugglers, Design · 1 of 10 · Sketches, Round 1 · Guarded by: plugin/tests/engine.test.tsx
 <!-- bmuz bug:b010 · 1d3a6dd5 -->
 Can't move on from a sketch without sending values
 Steps: 1. Design, step sketch-play, a sketch card is shown (S03, then S04) 2. The creative types that the sketch is off the mark and they won't send anything forward 3. The step's own note says: if they ask to move on without values, say design.sketch.answered and ask its box 4. Call say design.sketch.answered for that sketch · Expected: The 'Did S04 answer its question?' box is asked, so they can pick 'No, it didn't answer it' (or 'Partly') without pressing Send to Claude · Actual: The engine refuses: 'S04 waits for ➤ Send to Claude: its values come first'. The only way forward is to press Send on a sketch they reject (they did that for S03 and then picked 'Yes, keep these values' despite saying it wasn't useful) · How often: every time
 <!-- /bmuz bug:b010 -->
 
-## Fixed (newest first)
 ### B008 · P1 · fixed 2026-12-05 · found 2026-12-05 · Guarded by: plugin/tests/engine.test.tsx
 <!-- bmuz bug:b008 · 0e25df50 -->
 Card and engine notes show only as a summary line, never word for word

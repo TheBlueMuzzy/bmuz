@@ -1,4 +1,13 @@
 // Design on the script (F227 task 4; framework .planning/research/bmuz-vision/bmuz-design-doc.html, Stage 3).
+//   node design.mjs order-check <json>   (F241) the order of work: every part once, a part after the ones it needs,
+//                                        each with why, every Define risk (GDD chapter 7) settled by some part
+//   node design.mjs order-save           (F241) .planning/design/ORDER.md from the order step's result (and changes)
+//   node design.mjs sketch-plan-check <json>
+//                                        (F241) each page sketch has its kind (core/feel) and rules; no feel sketch
+//                                        without a core-loop sketch
+//   node design.mjs sketch-due           (F241) this round's builds: the core loop and numbers first, feel sketches once
+//                                        the core loop is kept, a missed sketch rebuilt the way agreed; each brief
+//                                        carries what to read first and the GDD's Platform & Play
 //   node design.mjs sketch-prep          3.1: each sketch on the plan gets its page, a copy of the /sketch starter
 //                                        (.planning/research/sketches/S01-<name>.html) with its title and question;
 //                                        a numbers question gets a simulation file instead; the list in sketches.json
