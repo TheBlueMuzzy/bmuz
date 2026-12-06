@@ -645,9 +645,13 @@ The concept is locked. Now we work the game out in detail, in two halves.
 
 This is the longest stage, usually a few sittings. The rulebook is the heart of it and gets rewritten many times; that's how good rulebooks are made. You can stop after any step, and everything is saved.
 
+## design.core · say · added
+**The Core Loop**
+First, before anything else in Design: the game's core loop on one page you can play. The board laid out, the cards and decks, the setup deal, a starting hand and the actions, then several turns in a row, from the game's own art where it has some. Rough on purpose: no polish and no knobs yet. What you find playing it decides the order of the rest of Design.
+
 ## design.order · say · added
 **The Order of Work**
-I've read what {game} already has: {has}. Here's the order I'd take Design in, the riskiest part first, and why:
+I've read what {game} already has: {has}. Playing the core loop showed: {played}. Here's the order I'd take Design in, the riskiest part first, and why:
 {order#}
 Then **The Build Plan** and the **Blueprint Review**, always last.
 Define's risks, and where each gets settled:

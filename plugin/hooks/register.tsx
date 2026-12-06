@@ -1644,7 +1644,7 @@ async function againTo($: any, step: any, result: any) {
   const why = E.againProblem(step, result)
   if (why) return { deny: `BMUZ engine: ${why}.` }
   if (ctx.state.sketchWait) return { deny: `BMUZ engine: ${ctx.state.sketchWait.sketch} still waits for ➤ Send to Claude; answer it (or ask "${step.sends.missed || step.sends.answer}") before going back to build again.` }
-  const drop = E.againDrop(ctx.pipeline, step)
+  const drop = E.againDrop(ctx.pipeline, step, ctx.state)
   const dropped = ctx.state.finished.filter((id: string) => drop.has(id))
   ctx.state = E.applyAgain(ctx.state, step, drop, result)
   await journal($, { ev: 'again', step: step.id, to: step.againTo, dropped: [...drop], kept: result, rework: (result.answers || []).filter((a: any) => a && /^rework\b/i.test(String(a.answer || ''))).map((a: any) => a.id) })
@@ -2756,6 +2756,13 @@ export const register: Register = on => {
     }
     if (ctx.rebuilt) await journal($, { ev: 'doctor.rebuilt', why: ctx.rebuilt.slice(1), state: ctx.state })
     if (ctx.baseline) await journal($, { ev: 'baseline', why: 'the journal was empty; this state file is the starting point', state: ctx.state })
+    // F241 core first (2026-12-06): a step made current on an older pipeline that now needs a step that hasn't run (Design's
+    // order of work, now after the core loop) is put back between steps; the steps it needs run first, finished work stays.
+    const moved = E.movedBack(ctx.pipeline, ctx.state)
+    if (moved) {
+      await journal($, { ev: 'step.moved', step: ctx.state.current, why: `step "${ctx.state.current}" now needs ${(E.stepById(ctx.pipeline, ctx.state.current).needs || []).filter((n: string) => !ctx.state.finished.includes(n)).map((n: string) => `"${n}"`).join(', ')} first (the pipeline changed since it started): put back between steps` })
+      ctx.state = moved
+    }
     await save($)
     await loadResearch($)
     if (ctx.interactive && ctx.state.status !== 'done' && ctx.state.finished.length + (ctx.state.current ? 1 : 0) > 0) {

@@ -38,10 +38,11 @@ const withOrder = (order, extra = []) => {
 }
 
 // ---- task 8: the plan step, and the parts it orders ----
-test('task 8: Design opens with the welcome, then the plan step, which orders every part of Design\'s work (the menu); the Build Plan and the Review stay last', () => {
+test('task 8: after the welcome and the core loop, the plan step orders every part of Design\'s work (the menu); the Build Plan and the Review stay last', () => {
   assert.deepEqual(E.checkPipeline(P), [])
   assert.deepEqual(E.checkLines(P, script), [])
-  assert.deepEqual(P.steps.slice(0, 3).map(s => s.id), ['welcome', 'order', 'order-save'])
+  // (2026-12-06: the core loop's seven steps come between, built in: see "core first" below)
+  assert.deepEqual(P.steps.slice(8, 10).map(s => s.id), ['order', 'order-save'])
   const o = step('order')
   assert.equal(o.kind, 'talk')
   assert.deepEqual(o.orders, PARTS)
@@ -61,9 +62,9 @@ test('task 8: Design opens with the welcome, then the plan step, which orders ev
 })
 
 test('task 8: with no plan yet the steps run in the file\'s order; with a plan, the parts run in its order, each part whole before the next', () => {
-  assert.equal(E.nextStep(P, done('welcome')).id, 'order')
-  // a finished board game: lay out the board and talk through a turn (the rulebook), then the core loop playable (sketches),
-  // the content, then the rest; feel and look later
+  assert.equal(E.nextStep(P, done('welcome', ...CORE_CHAIN)).id, 'order')
+  // a finished board game, its core loop played: talk through a turn (the rulebook), then the variation sketches playing
+  // it raised, the content, then the rest; look later
   const order = ['rules', 'sketches', 'content', 'time', 'scope2', 'players', 'screens', 'look']
   const ran = firstOf(withOrder(order))
   const partsRan = [...new Set(ran.map(id => step(id).part).filter(Boolean))]
@@ -82,7 +83,9 @@ test('task 9: the engine checks the order against the hard rules (the steps\' ne
   // the second pass of scope comes after the rulebook it sizes up
   assert.match(E.orderProblems(P, ['scope2', 'rules', 'sketches', 'content', 'time', 'players', 'look', 'screens']).join(' '), /"scope2" needs "rules" first/)
   // look & sound is polish: never before the sketches, where the core loop is played and approved
-  assert.match(E.orderProblems(P, ['rules', 'look', 'sketches', 'content', 'time', 'scope2', 'players', 'screens']).join(' '), /"look" needs "sketches" first/)
+  // (2026-12-06: the core loop is played before any order, so the look no longer waits for the "sketches" part — the
+  // variation round — it is Claude's call where it goes)
+  assert.deepEqual(E.orderProblems(P, ['rules', 'look', 'sketches', 'content', 'time', 'scope2', 'players', 'screens']), [])
   assert.match(E.orderProblems(P, ['rules', 'sketches']).join(' '), /the part "content" is missing/)
   assert.match(E.orderProblems(P, [...PARTS, 'boss']).join(' '), /"boss" isn't a part/)
   assert.match(E.orderProblems(P, [...PARTS, 'rules']).join(' '), /"rules" is in the order twice/)
@@ -116,7 +119,7 @@ test('task 9: a plan change mid-stage keeps the started parts in front, is refus
   s = E.finish(s, step('rules-ask'), { research: 'no', brief: '' })
   assert.deepEqual(E.planChangeProblems(P, s, ['rules', 'players', 'sketches', 'content', 'time', 'scope2', 'screens', 'look']), [])
   assert.match(E.planChangeProblems(P, s, ['sketches', 'rules', 'content', 'time', 'scope2', 'players', 'screens', 'look']).join(' '), /"rules" is already started/)
-  assert.match(E.planChangeProblems(P, s, ['rules', 'look', 'sketches', 'content', 'time', 'scope2', 'players', 'screens']).join(' '), /"look" needs "sketches" first/)
+  assert.match(E.planChangeProblems(P, s, ['rules', 'scope2', 'sketches', 'content', 'time', 'players', 'screens', 'look']).join(' '), /"scope2" needs "(content|time)" first/)
   const changed = E.applyPlanChange(s, 'order', [{ part: 'rules' }, { part: 'players', why: 'online play is the biggest unknown' }, 'sketches', 'content', 'time', 'scope2', 'screens', 'look'])
   assert.deepEqual(E.planOrder(P, changed), ['rules', 'players', 'sketches', 'content', 'time', 'scope2', 'screens', 'look'])
   assert.equal(changed.resultsBy.order.order[0].why, 'x') // the reason the plan gave is kept
@@ -148,6 +151,9 @@ function project({ first = 'computer; the phone might need too much extra tech' 
 
 test('task 9: every Define risk is settled by a plan item (order-check), and the plan is saved in .planning with each reason', () => {
   const dir = project()
+  // (2026-12-06: the core loop played first)
+  D.sketchPrep(dir, [plan[0]], join(plugin, 'templates', 'sketch-send.html'))
+  writeFileSync(join(dir, '.bmuz', 'state.json'), JSON.stringify(coreState('yes')))
   const order = [
     { part: 'rules', why: 'your rules are fixed and played: lay out the board and talk through a turn first', risks: [] },
     { part: 'sketches', why: 'then the core loop, rough but playable, before any feel', risks: [3] },
@@ -173,13 +179,14 @@ const plan = [
   { id: 'S02', name: 'Action picker', kind: 'feel', question: 'Is picking 2 of 3 quick?', test: 'you pick without thinking', knobs: ['Button size'], rules: ['pick 2 of your 3 actions'] },
   { id: 'S03', name: 'Trap odds', numbers: true, question: 'How often does a Trap spring?', test: 'the odds' },
 ]
-test('task 9 (L8): a sketch list holds the core loop before any feel sketch; each page sketch says its kind and the GDD rules for its moment', () => {
+test('task 9 (L8): the core loop before any feel sketch; each page sketch says its kind and the GDD rules for its moment', () => {
   const dir = project()
-  assert.deepEqual(D.sketchPlanCheck(dir, plan), [])
-  assert.match(D.sketchPlanCheck(dir, plan.filter(s => s.kind !== 'core')).join(' '), /S02 Action picker is a feel sketch, and the core loop hasn't been played and approved yet/)
+  // (2026-12-06: the first list is the core loop and numbers only; feel sketches wait for the variation round)
+  assert.deepEqual(D.sketchPlanCheck(dir, [plan[0], plan[2]]), [])
+  assert.match(D.sketchPlanCheck(dir, plan.filter(s => s.kind !== 'core')).join(' '), /S02 Action picker is a variation sketch/)
   assert.match(D.sketchPlanCheck(dir, [{ ...plan[0], kind: '' }, plan[1]]).join(' '), /S01 Core loop: "kind" is "core" .* or "feel"/)
   assert.match(D.sketchPlanCheck(dir, [{ ...plan[0], rules: [] }, plan[1]]).join(' '), /S01 Core loop: "rules"/)
-  assert.deepEqual(D.sketchPlanCheck(dir, []), [])
+  assert.match(D.sketchPlanCheck(dir, []).join(' '), /no core-loop page/)
   // (Muzzy 2026-12-05: one core-loop page, never one per question)
   assert.match(D.sketchPlanCheck(dir, [plan[0], { ...plan[1], kind: 'core' }]).join(' '), /S01, S02 are all core-loop sketches: the core loop is ONE page/)
   // (test runs: a sketch's test press or typed note is allowed in testAnswers)
@@ -272,16 +279,17 @@ test('task 10: "again" needs a reason (a rework with its "how", or a sketch kept
   assert.match(E.againProblem(sp, { answers: [{ id: 'S01', answer: 'rework' }] }), /S01: a rework needs "how"/)
   assert.equal(E.againProblem(sp, { answers: [{ id: 'S01', answer: 'rework', how: ['drag'] }] }), null)
   assert.equal(E.againProblem(sp, { answers: [{ id: 'S01', answer: 'yes' }] }), null)
-  // (the sketches part from sketch-due on, and the later steps that need it — never run yet: Look & Sound needs the sketches)
+  // (the core loop's round from sketch-due on, and the later steps that need it — never run yet: since 2026-12-06 that is
+  // the order of work and every part after it)
   const drop = [...E.againDrop(P, sp)]
-  for (const id of ['sims', 'sketch-build', 'sketch-due', 'sketch-play', 'sketch-play-gdd', 'look', 'plan']) assert.ok(drop.includes(id), id)
-  for (const id of ['sketches', 'sketch-prep', 'rules-ask', 'content']) assert.ok(!drop.includes(id), id)
+  for (const id of ['sims', 'sketch-build', 'sketch-due', 'sketch-play', 'sketch-play-gdd', 'order', 'look', 'plan']) assert.ok(drop.includes(id), id)
+  for (const id of ['welcome', 'sketches', 'sketch-prep']) assert.ok(!drop.includes(id), id)
   const kept = { answers: [{ id: 'S01', answer: 'rework', how: ['drag'] }, { id: 'S03', answer: 'simulated' }], decisions: ['S03 Trap odds: simulated — 1 in 6'], questions: [] }
   const merged = E.mergeAgain(kept, { answers: [{ id: 'S01', answer: 'yes', values: 'Speed 2' }], decisions: ['S01 Core loop: kept'], questions: [] })
   assert.deepEqual(merged.answers, [{ id: 'S01', answer: 'yes', values: 'Speed 2' }, { id: 'S03', answer: 'simulated' }])
   assert.deepEqual(merged.decisions, ['S03 Trap odds: simulated — 1 in 6', 'S01 Core loop: kept'])
   // the motor and the journal rebuild end the same
-  let s = withOrder(PARTS)
+  let s = done('welcome')
   for (const id of ['sketches', 'sketch-prep', 'sketch-due', 'sketch-build', 'sims']) s = E.finish(s, step(id), null)
   s = E.begin(s, sp, 1)
   const again = E.applyAgain(s, sp, E.againDrop(P, sp), kept)

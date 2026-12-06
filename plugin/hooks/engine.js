@@ -531,13 +531,33 @@ export function nextStep(p, state) {
 
 // ---- F241 task 10: again (a "sends" step's way back) ----
 // The steps "again" runs again: its againTo, every step that needs it (directly or through others), and the step itself.
-export function againDrop(p, step) {
+// state (F241 core first, 2026-12-06): a step after the sends step that is already finished was run under an older
+// pipeline (the order of work, run before the core loop moved ahead of it): a rework never throws that work away.
+export function againDrop(p, step, state = null) {
   const drop = new Set([step.againTo, step.id])
   for (let grew = true; grew;) {
     grew = false
     for (const s of p.steps) if (!drop.has(s.id) && (s.needs || []).some(n => drop.has(n))) { drop.add(s.id); grew = true }
   }
+  if (state && Array.isArray(state.finished)) {
+    const after = new Set([step.id])
+    for (let grew = true; grew;) {
+      grew = false
+      for (const s of p.steps) if (!after.has(s.id) && (s.needs || []).some(n => after.has(n))) { after.add(s.id); grew = true }
+    }
+    for (const id of after) if (id !== step.id && state.finished.includes(id)) drop.delete(id)
+  }
   return drop
+}
+
+// F241 core first (2026-12-06): a project made on an older pipeline whose current step now needs a step that hasn't run
+// (Design's order of work, now after the core loop) is put back between steps, so the steps it needs run first; the
+// motor journals it ("step.moved") and the rebuild does the same. null = nothing to put back. Finished steps stay finished.
+export function movedBack(p, state) {
+  if (!state || !state.current) return null
+  const s = stepById(p, state.current)
+  if (!s || (s.needs || []).every(n => (state.finished || []).includes(n))) return null
+  return { ...state, current: null, status: 'idle', startedAt: null, ask: null, opened: null, boxes: [], sketchWait: null }
 }
 
 // A step's result kept across "again", merged with the next one: a list of { id } items by id (the later one wins: S03's
@@ -1702,6 +1722,8 @@ export function rebuildFromJournal(pipelineId, lines) {
     if (j.ev === 'pipeline.done') s = { ...s, status: 'done', current: null, startedAt: null }
     // (F216: a loop step an auto run left waiting for the creative is put back between steps)
     if (j.ev === 'loop.waiting') s = { ...s, current: null, status: 'idle', startedAt: null }
+    // (F241 core first: a step whose needs moved ahead of it in a newer pipeline, put back between steps)
+    if (j.ev === 'step.moved') s = { ...s, current: null, status: 'idle', startedAt: null }
   }
   return s
 }

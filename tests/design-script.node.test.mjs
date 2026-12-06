@@ -41,10 +41,14 @@ test('the pipeline is the script\'s Stage 3: the welcome, then 3.1–3.10 in ord
 })
 
 test('sketches only when there are any; research offered first, never forced; sketches and looks built by fresh helpers (bmuz:sketch-flow, pre-approved)', () => {
-  for (const id of ['sketch-prep', 'sketch-due', 'sims', 'sketch-play']) assert.equal(step(id).when, '{build}', id)
-  // (F241: the helpers build what is due this round: the core loop first, the feel sketches once it's kept, a rework)
+  // (F241 core first, 2026-12-06: the core loop's round always runs; the variation round only when it lists any)
+  for (const id of ['sketch-prep', 'sketch-due', 'sims', 'sketch-play']) assert.equal(step(id).when, undefined, id)
+  for (const id of ['variation-prep', 'variation-due', 'variation-sims', 'variation-play']) assert.equal(step(id).when, '{build}', id)
+  // (F241: the helpers build what is due this round: the core loop first, a rework)
   assert.equal(step('sketch-build').when, '{wave}')
-  assert.equal(E.isWanted(step('sketch-build'), { build: 'no' }), false)
+  assert.equal(step('variation-build').when, '{wave}')
+  assert.equal(E.isWanted(step('variation-build'), { build: 'no' }), false)
+  assert.equal(step('variation-build').workflow, 'bmuz:sketch-flow')
   assert.equal(step('rules-research').when, '{research}')
   assert.equal(step('rules-research').workflow, 'bmuz:research-flow')
   assert.equal(step('sketch-build').workflow, 'bmuz:sketch-flow')

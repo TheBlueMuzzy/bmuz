@@ -60,11 +60,23 @@ const readJson = (dir, rel) => { try { return JSON.parse(G.readFileIn(dir, rel) 
 // ---- 3.1 Sketches ----
 // A plan item: { id: "S01", name, question, test, numbers: true|false, knobs: [names], kind: "core" | "feel",
 // rules: [the GDD's rules for its moment] } (F241: kind and rules for a page sketch).
-export function sketchPrep(dir, plan, starter = STARTER) {
+// append (F241 core first, 2026-12-06): the variation round's list joins the core loop's in sketches.json (the core page
+// and its notes kept); a new sketch whose id is taken gets the next free S number.
+export function sketchPrep(dir, plan, starter = STARTER, { append = false } = {}) {
   const items = listOf(plan).filter(x => x && clean(x.name))
+  const was = append ? readJson(dir, MANIFEST) : null
+  const kept = was && Array.isArray(was.sketches) ? was.sketches.filter(s => s && !s.variation) : [] // (a variation list made again replaces the last one)
   const sketches = []
+  const taken = new Set(kept.map(s => s.id))
+  const nextFree = () => {
+    let n = Math.max(0, ...[...taken].map(id => Number(String(id).slice(1)) || 0)) + 1
+    while (taken.has(`S${String(n).padStart(2, '0')}`)) n += 1
+    return `S${String(n).padStart(2, '0')}`
+  }
   for (const [i, x] of items.entries()) {
-    const id = /^S\d{2,}$/.test(clean(x.id)) ? clean(x.id) : `S${String(i + 1).padStart(2, '0')}`
+    let id = /^S\d{2,}$/.test(clean(x.id)) ? clean(x.id) : append ? '' : `S${String(i + 1).padStart(2, '0')}`
+    if (append && (!id || taken.has(id))) id = nextFree()
+    taken.add(id)
     const base = `${id}-${slug(x.name)}`
     const numbers = x.numbers === true || /^(yes|true)$/i.test(clean(x.numbers))
     const s = { id, name: clean(x.name), question: clean(x.question), test: clean(x.test), knobs: listOf(x.knobs).map(clean).filter(Boolean), numbers }
@@ -86,9 +98,10 @@ export function sketchPrep(dir, plan, starter = STARTER) {
       }
       s.starterPrint = fp(G.readFileIn(dir, s.file))
     }
+    if (append) s.variation = true
     sketches.push(s)
   }
-  const out = { round: 1, made: day(), sketches }
+  const out = was ? { ...was, round: (Number(was.round) || 1) + 1, made: day(), sketches: [...kept, ...sketches] } : { round: 1, made: day(), sketches }
   write(dir, MANIFEST, JSON.stringify(out, null, 2) + '\n')
   G.writePage(dir)
   return out
@@ -159,7 +172,31 @@ export function orderCheck(dir, p, order) {
   const covered = new Set(items.flatMap(x => numbersOf(x && x.risks)))
   risks.forEach((r, i) => { if (!covered.has(i + 1)) out.push(`risk ${i + 1} ("${r}") isn't settled by any part: name it in the "risks" of the part that settles it`) })
   for (const n of covered) if (n > risks.length) out.push(`there is no risk ${n} (the GDD's Risks & Unknowns has ${risks.length})`)
+  // (F241 core first, Muzzy 2026-12-06: the order comes from what playing the core loop showed, never before it)
+  if (!corePlayed(dir)) out.push("the core loop hasn't been played yet: Design opens with it (The Core Loop), and the order of the rest comes from what playing it showed")
   return out
+}
+
+// ---- F241 core first (Muzzy 2026-12-06): what the core-loop round left ----
+// Its sketch-play answers, the last round's merged with the ones kept across "again".
+const CORE_PLAY = 'sketch-play'
+function answersOf(state, playId) {
+  const all = [...listOf(((state && state.againKept) || {})[playId] && state.againKept[playId].answers), ...listOf(resultOf(state, playId).answers)]
+  return all.filter(a => a && typeof a === 'object' && clean(a.id))
+}
+// The core-loop page's ids (sketches.json, kind "core").
+const coreIds = dir => new Set(listOf((readJson(dir, MANIFEST) || {}).sketches).filter(s => s && s.kind === 'core').map(s => s.id))
+// Played: the creative answered the core-loop page (kept it, or said it missed and moved on: their call).
+export function corePlayed(dir, state = readState(dir)) {
+  const ids = coreIds(dir)
+  return answersOf(state, CORE_PLAY).some(a => ids.has(a.id) && clean(a.answer))
+}
+// Kept: "yes" on the core-loop page (or sketches.json says so).
+export function coreKeptIn(dir, state = readState(dir)) {
+  const m = readJson(dir, MANIFEST)
+  if (m && m.coreKept) return true
+  const ids = coreIds(dir)
+  return answersOf(state, CORE_PLAY).some(a => ids.has(a.id) && /^yes\b/i.test(clean(a.answer)))
 }
 // The order, saved for the creative and for every later step to read (each reason, where each risk is settled).
 export function orderText(dir, p, order, changes = []) {
@@ -188,24 +225,42 @@ export function orderSave(dir, order, changes = [], p = PIPELINE()) {
 // ---- F241 task 9 (L8): the core loop before feel; task 11 (L2): what a helper reads before it builds ----
 export const KINDS = ['core', 'feel']
 // A sketch list's problems (empty = fine): a page sketch says its kind (core: the core loop, rough and playable; feel: how
-// one moment feels or reads) and the GDD's rules for its moment; a feel sketch only with a core-loop sketch on the list (or
-// one already kept).
-export function sketchPlanCheck(dir, plan) {
+// one moment feels or reads) and the GDD's rules for its moment.
+// round (F241 core first, Muzzy 2026-12-06): "core" = Design's opening list: the ONE core-loop page (numbers questions may
+// come along), no variation sketch yet; "variation" = the order's "sketches" part, after the core loop: one-question
+// sketches only, and the feel ones only once the core loop is kept.
+export function sketchPlanCheck(dir, plan, round = 'core') {
   const items = listOf(plan).filter(x => x && clean(x.name))
   const out = []
   const m = readJson(dir, MANIFEST)
-  const coreKept = !!(m && m.coreKept)
   const page = items.filter(x => !(x.numbers === true || /^(yes|true)$/i.test(clean(x.numbers))))
+  const kindOf = x => clean(x.kind).toLowerCase()
+  if (round === 'variation') {
+    for (const x of page) {
+      const name = `${clean(x.id)} ${clean(x.name)}`.trim()
+      if (!['feel', 'core'].includes(kindOf(x))) out.push(`${name}: "kind" is "feel" (how one moment feels or reads: one question)`)
+      if (!listOf(x.rules).map(clean).filter(Boolean).length) out.push(`${name}: "rules" lists the GDD's rules for its moment, quoted (the helper builds from them)`)
+    }
+    for (const x of page.filter(x => kindOf(x) === 'core')) out.push(`${clean(x.id)} ${clean(x.name)} is a core-loop page, and the core loop is already played (The Core Loop, at the start of Design): a variation sketch asks one question about one moment ("kind": "feel")`)
+    const kept = coreKeptIn(dir)
+    if (!kept) for (const x of page.filter(x => kindOf(x) === 'feel')) out.push(`${clean(x.id)} ${clean(x.name)} is a feel sketch, and the core loop hasn't been kept (it missed and was moved on from): feel sketches wait for a core loop that works; list numbers questions only, or none`)
+    const was = listOf(m && m.sketches).filter(s => s && !s.variation)
+    for (const x of items) {
+      const hit = was.find(s => s && s.id === clean(x.id))
+      if (hit) out.push(hit.kind === 'core' ? `${hit.id} is the core loop's id already: take the next free S number` : `${hit.id} is ${hit.id} ${hit.name}'s id already: take the next free S number`)
+    }
+    return out
+  }
+  if (!page.some(x => kindOf(x) === 'core')) out.push("there's no core-loop page on the list: Design opens with the core loop on one page you can play (the board, the cards and decks, the deal, a starting hand, the actions, several turns), \"kind\": \"core\"")
+  for (const x of page.filter(x => kindOf(x) === 'feel')) out.push(`${clean(x.id)} ${clean(x.name)} is a variation sketch: those are listed after the core loop is played and kept, from what playing it showed (the order of work places that round); take it off this list`)
   for (const x of page) {
     const name = `${clean(x.id)} ${clean(x.name)}`.trim()
     if (!KINDS.includes(clean(x.kind).toLowerCase())) out.push(`${name}: "kind" is "core" (the core loop, loose and playable: the board, the cards, the deal, a hand, the actions, several turns) or "feel" (how one moment feels or reads)`)
     if (!listOf(x.rules).map(clean).filter(Boolean).length) out.push(`${name}: "rules" lists the GDD's rules for its moment, quoted (the helper builds from them)`)
   }
   const cores = page.filter(x => clean(x.kind).toLowerCase() === 'core')
-  const core = cores.length > 0
   // (Muzzy 2026-12-05: the core loop is one playable page, never one sketch per question)
-  if (cores.length > 1) out.push(`${cores.map(x => clean(x.id)).join(', ')} are all core-loop sketches: the core loop is ONE page (the board, the cards, the deal, a hand, the actions, several turns); make the others feel sketches or fold them in`)
-  if (!core && !coreKept) for (const x of page.filter(x => clean(x.kind).toLowerCase() === 'feel')) out.push(`${clean(x.id)} ${clean(x.name)} is a feel sketch, and the core loop hasn't been played and approved yet: put a core-loop sketch first (the board, the cards, the deal, a hand, the actions, several turns); the feel sketches are built once it's kept`)
+  if (cores.length > 1) out.push(`${cores.map(x => clean(x.id)).join(', ')} are all core-loop sketches: the core loop is ONE page (the board, the cards, the deal, a hand, the actions, several turns); fold them into one, and keep the rest for the variation round after it`)
   return out
 }
 // Platform & Play, from the GDD (chapter 5), and how a sketch is played because of it.
@@ -227,23 +282,27 @@ export function platformOf(gddText) {
 // What to build this round (sketch-due), from the list and sketch-play's answers so far (kept across "again"):
 // the core loop and the numbers first; the feel sketches once a core-loop sketch is kept; a sketch that missed, rebuilt the
 // way agreed. Each brief carries what to read, Platform & Play and the rules for its moment. Returns { due, wave }.
-export function sketchDue(dir) {
+// play (F241 core first): the step that plays this round (sketch-play: the core loop; variation-play: the variation round,
+// where a sketch the core-loop round already played is never built again).
+export function sketchDue(dir, play = CORE_PLAY) {
   const m = readJson(dir, MANIFEST)
   if (!m) return { due: [], wave: 'no' }
   const state = readState(dir) || {}
-  const kept = (state.againKept && state.againKept['sketch-play']) || {}
+  const kept = (state.againKept && state.againKept[play]) || {}
   const answers = listOf(kept.answers).filter(a => a && typeof a === 'object')
   const answerOf = id => answers.find(a => a.id === id)
+  const playedBefore = new Set(play === CORE_PLAY ? [] : answersOf(state, CORE_PLAY).map(a => a.id))
   const gdd = G.readFileIn(dir, G.GDD) || ''
   const plat = platformOf(gdd)
   if (m.sketches.some(s => s.kind === 'core' && /^yes\b/i.test(clean((answerOf(s.id) || {}).answer)))) m.coreKept = true
+  if (play !== CORE_PLAY && coreKeptIn(dir, state)) m.coreKept = true
   m.wave = (Number(m.wave) || 0) + 1
   const due = []
   for (const s of m.sketches) {
     if (s.status === 'due') s.status = 'built' // (played last round)
     const a = answerOf(s.id)
     const rework = a && /^rework\b/i.test(clean(a.answer))
-    const fresh = !a && s.status !== 'built'
+    const fresh = !a && s.status !== 'built' && !playedBefore.has(s.id)
     if (rework) s.rework = { how: listOf(a.how).map(clean).filter(Boolean), notes: listOf(a.notes).map(clean).filter(Boolean) }
     else delete s.rework
     if (!rework && !(fresh && (s.numbers || s.kind !== 'feel' || m.coreKept))) {
@@ -273,6 +332,8 @@ export function runSims(dir) {
   let ran = 0
   for (const s of m.sketches || []) {
     if (!s.numbers || !s.sim) continue
+    // (F241 core first: only this round's; one the core-loop round ran keeps its result)
+    if (s.status === 'built' || s.status === 'later') continue
     const r = spawnSync(process.execPath, [join(dir, s.sim)], { cwd: dir, encoding: 'utf8', timeout: 60_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 })
     const last = String(r.stdout || '').trim().split('\n').pop() || ''
     let got = null
@@ -485,13 +546,16 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
   try {
     if (!state && mode !== 'sketches-check') throw new Error('no .bmuz/state.json: this runs inside a design run')
     if (mode === 'sketch-prep') {
-      const m = sketchPrep(dir, resultOf(state, 'sketches').plan)
+      // (F241 core first: "sketches" = the core loop's list; "variations" = the variation round's, beside it)
+      const from = rest[0] || 'sketches'
+      const m = sketchPrep(dir, resultOf(state, from).plan, STARTER, { append: from !== 'sketches' })
       console.log(`✔ ${MANIFEST}: ${m.sketches.map(s => `${s.id} ${s.numbers ? 'simulation' : 'sketch'}`).join(' · ') || 'nothing to build'}`)
     } else if (mode === 'order-check' || mode === 'sketch-plan-check') {
       // (F241: the plan step's and the sketch list's done-checks; the list comes as JSON)
       let v = null
+      const round = ['core', 'variation'].includes(rest[0]) ? rest.shift() : 'core'
       try { v = JSON.parse(rest.join(' ') || 'null') } catch (e) { v = null }
-      const p = mode === 'order-check' ? orderCheck(dir, PIPELINE(), v) : sketchPlanCheck(dir, v)
+      const p = mode === 'order-check' ? orderCheck(dir, PIPELINE(), v) : sketchPlanCheck(dir, v, round)
       if (p.length) { console.log(`✘ ${p.join('; ')}`); process.exit(1) }
       console.log(mode === 'order-check' ? '✔ the order keeps the hard rules, and every risk is settled by a part' : '✔ the sketch list is ready to build')
     } else if (mode === 'order-save') {
@@ -499,7 +563,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       G.writePage(dir)
       console.log(`✔ ${ORDER_MD}`)
     } else if (mode === 'sketch-due') {
-      const r = sketchDue(dir)
+      const r = sketchDue(dir, rest[0] || 'sketch-play')
       console.log(`✔ this round: ${r.due.map(s => `${s.id}${s.rework ? ' (rebuilt)' : ''}`).join(' · ') || 'nothing to build'}`)
       console.log(JSON.stringify({ results: r }))
     } else if (mode === 'sketches-check') {
