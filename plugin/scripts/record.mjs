@@ -20,7 +20,7 @@
 // conflict (the other side quoted: an Open Question tagged with the chapter, and a numbered question on the card).
 // Pending items live in .bmuz/record.json: { pending: [item + source], ruled: [the last rulings], sweep, conflicts }.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as G from './gdd.mjs'
@@ -342,8 +342,8 @@ if (isMain) {
   const say = o => { console.log(JSON.stringify(o)); process.exit(o.ok ? 0 : 1) }
   let j = {}
   try { j = JSON.parse(a || '{}') } catch (e) { j = null }
+  // (no GDD yet: nothing to check — every command works on an empty record)
   if (cmd === 'list') say({ ok: true, items: listItems(readGddIn(dir), !a || a === 'all' ? 'all' : a.split(',').map(Number)) })
-  else if (!existsSync(join(dir, G.GDD))) say({ ok: false, say: `no ${G.GDD} in this folder` })
   else if (cmd === 'table') say(writeTable(dir))
   else if (!j || typeof j !== 'object') say({ ok: false, say: 'the argument must be a JSON object' })
   else if (cmd === 'queue') say(queue(dir, j))
