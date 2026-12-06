@@ -1930,11 +1930,35 @@ async function sayTool($: any, e: any) {
   return { result: JSON.stringify({ say: text, then: E.sayNext({ kind, text }, ctx.auto) }) }
 }
 
+// A note typed while a sketch waits: kept with the sketch (and marked when it says the sketch missed). Returns the engine's
+// note for Claude.
+async function sketchNote($: any, sw: any, swStep: any, text: string, missedNote: boolean) {
+  const note = text.trim().slice(0, 2000)
+  ctx.state = { ...ctx.state, sketchWait: { ...sw, notes: [...(sw.notes || []), note], ...(missedNote ? { missed: true } : {}) } }
+  await save($)
+  await journal($, { ev: 'sketch.note', step: sw.step, sketch: sw.sketch, note, ...(missedNote ? { missed: true } : {}) })
+  await keepWithSketch($, sw.sketch, 'note', note)
+  return E.waitNote(swStep.sends, sw.sketch, missedNote)
+}
+
 // F241 (an auto run with BMUZ_TEST=1): the engine presses ➤ Send to Claude itself — a POST to the real listener with the
 // page's token, the values from the test answers — and waits for it to come back as SENT. Returns what to do next.
 async function testPress($: any, sketch: string) {
   const got = new Promise<string>(res => { autoPress = res })
-  const values = (ctx.cfg.testAnswers && ctx.cfg.testAnswers[`send:${sketch}`]) || { now: { test: 1 }, presets: [] }
+  // ("send:once": the first sketch card of the run gets that typed note instead of a press, whichever sketch it is)
+  const once = ctx.cfg.testAnswers && typeof ctx.cfg.testAnswers['send:once'] === 'string' && !ctx.state.testNoted ? ctx.cfg.testAnswers['send:once'] : null
+  if (once) { ctx.state = { ...ctx.state, testNoted: sketch }; await save($) }
+  const values = once || (ctx.cfg.testAnswers && ctx.cfg.testAnswers[`send:${sketch}`]) || { now: { test: 1 }, presets: [] }
+  // (F241 task 13: a test answer that is text is the creative's typed note instead of a press — "it missed the mark")
+  if (typeof values === 'string') {
+    autoPress = null
+    const sw = E.sketchWaiting(ctx.state)
+    const step = sw ? E.stepById(ctx.pipeline, sw.step) : null
+    if (!sw || !step || !step.sends) return `carry on with no values for ${sketch}.`
+    await journal($, { ev: 'answer', step: sw.step, via: 'test', text: values })
+    const note = await sketchNote($, sw, step, values, !!(step.sends.missed && E.soundsMissed(values)))
+    return `the creative typed: "${values}"\n${note}`
+  }
   try {
     for (let i = 0; i < 50 && !(await readText($, `${ctx.dir}/.bmuz/send.js`)); i++) await $.clock.sleep(100)
     const at = JSON.parse(String((await readText($, `${ctx.dir}/.bmuz/send.js`)) || '').replace(/^[\s\S]*window\.BMUZ_SEND\s*=\s*/, '').replace(/;\s*$/, ''))
@@ -3129,12 +3153,8 @@ export const register: Register = on => {
     const missedNote = !!(sw && swStep && swStep.sends && swStep.sends.missed && E.soundsMissed(text))
     if (sw && swStep && swStep.sends && (!sw.got || missedNote)) {
       await journal($, { ev: 'answer', step: sw.step, via: 'chat', text: text.slice(0, 6000) })
-      const note = text.trim().slice(0, 2000)
-      ctx.state = { ...ctx.state, sketchWait: { ...sw, notes: [...(sw.notes || []), note], ...(missedNote ? { missed: true } : {}) } }
-      await save($)
-      await journal($, { ev: 'sketch.note', step: sw.step, sketch: sw.sketch, note, ...(missedNote ? { missed: true } : {}) })
-      await keepWithSketch($, sw.sketch, 'note', note)
-      return next({ ...(e as any), context: [...((e as any).context ?? []), E.waitNote(swStep.sends, sw.sketch, missedNote), ...brokenHint] })
+      const waitNote = await sketchNote($, sw, swStep, text, missedNote)
+      return next({ ...(e as any), context: [...((e as any).context ?? []), waitNote, ...brokenHint] })
     }
     if (openAsk && !/^\s*bmuz\b/i.test(text)) {
       await journal($, { ev: 'answer', step: openAsk.step, line: openAsk.line, via: 'typed', text })
