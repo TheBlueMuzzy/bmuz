@@ -301,3 +301,115 @@ test('task 12 (L7): BMUZ\'s own bug line names what BMUZ failed to do, and never
   assert.doesNotMatch(l.text, /your game/i)
   assert.equal(E.renderLine(script, 'bug.engine', { failed: "take a 'rework it' answer", bug: 'B010 · No rework path · P1 — a feature doesn\'t work' }).text, "That one's on BMUZ: it couldn't take a 'rework it' answer. It's logged as B010 · No rework path · P1 — a feature doesn't work on BMUZ's own bug list and gets fixed there, so we carry on.")
 })
+
+// ---- Muzzy 2026-12-06 ("1. yes open design", after the hand-built Sirius core loop: "get it to the table fast!"): the
+// core-loop page OPENS Design, built in, for every game; the order of work comes after it, from what playing it showed.
+// Variation (one-question) sketches are listed only after the loop is kept: they are the order menu's "sketches" part. ----
+const CORE_CHAIN = ['sketches', 'sketch-prep', 'sketch-due', 'sketch-build', 'sims', 'sketch-play', 'sketch-play-gdd']
+const VARIATION_CHAIN = ['variations', 'variation-prep', 'variation-due', 'variation-build', 'variation-sims', 'variation-play', 'variation-play-gdd']
+const coreState = (answer, extra = {}) => ({ pipeline: 'design', finished: ['welcome', ...CORE_CHAIN], resultsBy: { 'sketch-play': { answers: [{ id: 'S01', answer }] } }, againKept: {}, ...extra })
+
+test('core first: welcome → the core-loop page (listed, built, played, into the GDD) → THEN the order of work, for every game', () => {
+  assert.deepEqual(E.checkPipeline(P), [])
+  assert.deepEqual(E.checkLines(P, script), [])
+  assert.deepEqual(P.steps.slice(0, 10).map(s => s.id), ['welcome', ...CORE_CHAIN, 'order', 'order-save'])
+  // built in: no part (the order can't place it), and no "when" but the build's own wave (it always runs)
+  for (const id of CORE_CHAIN) assert.equal(step(id).part, undefined, id)
+  for (const id of CORE_CHAIN.filter(id => id !== 'sketch-build')) assert.equal(step(id).when, undefined, id)
+  assert.deepEqual(step('sketches').needs, ['welcome'])
+  assert.deepEqual(step('order').needs, ['sketch-play-gdd'])
+  assert.equal(step('sketch-play').againTo, 'sketch-due')
+  assert.ok(step('sketches').opening.includes('design.core') && script.lines['design.core'].added)
+  assert.deepEqual(step('sketches').done.run.slice(-3), ['sketch-plan-check', 'core', '{plan}'])
+  // on paper: the core loop runs before the order, whatever the game
+  const ran = firstOf(done())
+  assert.deepEqual(ran.slice(0, 10), ['welcome', ...CORE_CHAIN, 'order', 'order-save'])
+})
+
+test('core first: an order with no core loop played is impossible (the step needs it, and order-check refuses it)', () => {
+  // the order step is never next while the core loop's steps are open
+  for (let i = 0; i < CORE_CHAIN.length; i++) assert.notEqual(E.nextStep(P, done('welcome', ...CORE_CHAIN.slice(0, i))).id, 'order')
+  assert.equal(E.nextStep(P, done('welcome', ...CORE_CHAIN)).id, 'order')
+  const dir = project()
+  const order = PARTS.map(part => ({ part, why: 'x', risks: part === 'players' ? [1, 2, 3] : [] }))
+  // no state: nothing played
+  assert.match(D.orderCheck(dir, P, order).join(' '), /the core loop hasn't been played yet/)
+  D.sketchPrep(dir, [plan[0]], join(plugin, 'templates', 'sketch-send.html'))
+  writeFileSync(join(dir, '.bmuz', 'state.json'), JSON.stringify({ pipeline: 'design', finished: ['welcome', ...CORE_CHAIN], resultsBy: { 'sketch-play': { answers: [] } } }))
+  assert.match(D.orderCheck(dir, P, order).join(' '), /the core loop hasn't been played yet/)
+  // played (kept, or missed and moved on: the creative's call) → the order can be set
+  writeFileSync(join(dir, '.bmuz', 'state.json'), JSON.stringify(coreState('yes')))
+  assert.deepEqual(D.orderCheck(dir, P, order), [])
+  writeFileSync(join(dir, '.bmuz', 'state.json'), JSON.stringify(coreState('no')))
+  assert.deepEqual(D.orderCheck(dir, P, order), [])
+  // the order step reads what playing it showed
+  assert.match(readFileSync(join(plugin, 'craft', 'design-order.md'), 'utf8'), /sketches\.json/)
+  assert.doesNotMatch(readFileSync(join(plugin, 'craft', 'design-order.md'), 'utf8'), /lay out the board and talk through one turn first \(rules\)/)
+})
+
+test('core first: the first round\'s list is the ONE core-loop page (and numbers questions); a feel sketch is refused there', () => {
+  const dir = project()
+  assert.deepEqual(D.sketchPlanCheck(dir, [plan[0], plan[2]], 'core'), [])
+  assert.match(D.sketchPlanCheck(dir, plan, 'core').join(' '), /S02 Action picker is a variation sketch: those are listed after the core loop is played and kept/)
+  assert.match(D.sketchPlanCheck(dir, [plan[2]], 'core').join(' '), /no core-loop page/)
+  assert.match(D.sketchPlanCheck(dir, [], 'core').join(' '), /no core-loop page/)
+  assert.match(D.sketchPlanCheck(dir, [plan[0], { ...plan[1], kind: 'core' }], 'core').join(' '), /the core loop is ONE page/)
+})
+
+test('core first: variation sketches are the "sketches" part, listed after the core loop is kept, from what playing it showed', () => {
+  const vs = step('variations')
+  assert.equal(vs.part, 'sketches')
+  assert.deepEqual(vs.needs, ['order-save'])
+  assert.ok(step('order').orders.includes('sketches'))
+  for (const id of VARIATION_CHAIN) assert.equal(step(id).part, 'sketches', id)
+  assert.equal(step('variation-play').againTo, 'variation-due')
+  assert.ok(step('plan').needs.includes('variation-play-gdd') && !step('plan').needs.includes('sketch-play-gdd'))
+  assert.deepEqual(vs.done.run.slice(-3), ['sketch-plan-check', 'variation', '{plan}'])
+  assert.match(readFileSync(join(plugin, vs.craft), 'utf8'), /notes/)
+  const dir = project()
+  const core = plan[0]
+  D.sketchPrep(dir, [core], join(plugin, 'templates', 'sketch-send.html'))
+  const feel = [{ ...plan[1] }, plan[2]].map(x => ({ ...x, id: x.id === 'S03' ? 'S04' : x.id }))
+  // the core loop not kept (moved on): no feel sketch yet
+  writeFileSync(join(dir, '.bmuz', 'state.json'), JSON.stringify(coreState('no')))
+  assert.match(D.sketchPlanCheck(dir, feel, 'variation').join(' '), /the core loop hasn't been kept/)
+  // kept: the variation list is fine; no second core page; no id the core loop already has
+  writeFileSync(join(dir, '.bmuz', 'state.json'), JSON.stringify(coreState('yes')))
+  assert.deepEqual(D.sketchPlanCheck(dir, feel, 'variation'), [])
+  assert.deepEqual(D.sketchPlanCheck(dir, [], 'variation'), [])
+  assert.match(D.sketchPlanCheck(dir, [{ ...core, id: 'S09' }], 'variation').join(' '), /the core loop is already played/)
+  assert.match(D.sketchPlanCheck(dir, [{ ...plan[1], id: 'S01' }], 'variation').join(' '), /S01 is the core loop's id already/)
+  // the variation list joins the core loop's in sketches.json (the core page kept), and only they are built
+  const m = D.sketchPrep(dir, feel, join(plugin, 'templates', 'sketch-send.html'), { append: true })
+  assert.deepEqual(m.sketches.map(s => s.id), ['S01', 'S02', 'S04'])
+  const st = coreState('yes')
+  writeFileSync(join(dir, '.bmuz', 'state.json'), JSON.stringify(st))
+  const w = D.sketchDue(dir, 'variation-play')
+  assert.deepEqual(w.due.map(s => s.id), ['S02', 'S04'])
+})
+
+test('core first: a project mid-Design on the old pipeline loads: a step whose needs moved ahead of it is put back, and a rework never drops work already done', () => {
+  // the old pipeline ran the order first: welcome, order, order-save, then the rulebook started (current: the order step
+  // being redone, say); none of the core loop's steps has run
+  const old = { ...E.freshState('design'), finished: ['welcome', 'order', 'order-save', 'rules-ask'], resultsBy: { order: { order: PARTS.map(part => ({ part, why: 'x' })) } }, current: 'order', status: 'working', startedAt: 1 }
+  const moved = E.movedBack(P, old)
+  assert.equal(moved.current, null)
+  assert.equal(moved.status, 'idle')
+  assert.equal(E.movedBack(P, moved), null) // nothing more to put back
+  assert.equal(E.movedBack(P, { ...old, current: 'rules-ask', finished: ['welcome', 'order', 'order-save'] }), null)
+  // the core loop runs next (it has no part: before every part), the order already approved is kept
+  assert.equal(E.nextStep(P, moved).id, 'sketches')
+  assert.deepEqual(E.planOrder(P, moved), PARTS)
+  // a rework of the core loop then drops only the core loop's round, never the finished rulebook or order
+  let s = moved
+  for (const id of ['sketches', 'sketch-prep', 'sketch-due', 'sketch-build', 'sims']) s = E.finish(s, step(id), null)
+  const drop = E.againDrop(P, step('sketch-play'), s)
+  for (const id of ['sketch-due', 'sketch-build', 'sims', 'sketch-play']) assert.ok(drop.has(id), id)
+  for (const id of ['order', 'order-save', 'rules-ask', 'sketches', 'sketch-prep']) assert.ok(!drop.has(id), id)
+  // the journal rebuild of such a run ends the same, with the moved step journaled
+  const j = l => JSON.stringify(l)
+  const lines = [j({ ev: 'step.done', step: 'welcome' }), j({ ev: 'step.done', step: 'order', result: old.resultsBy.order }), j({ ev: 'step.done', step: 'order-save' }), j({ ev: 'step.done', step: 'rules-ask' }), j({ ev: 'step.start', step: 'order', kind: 'talk' }), j({ ev: 'step.moved', step: 'order' })]
+  const rebuilt = E.rebuildFromJournal('design', lines)
+  assert.equal(rebuilt.current, null)
+  assert.equal(E.nextStep(P, rebuilt).id, 'sketches')
+})

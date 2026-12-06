@@ -4219,3 +4219,18 @@ test('F241 task 9: the order of work changes mid-stage through the plan tool: ch
   expect(st.resultsBy.plan.order[0].why).toBe('fixed rules')
   expect(w.runs.some(a => a[1] === 'save.mjs')).toBe(true)
 })
+
+test('F241 core first: a project whose current step now needs a step that has not run (made on an older pipeline) is put back between steps at start, journaled; nothing crashes', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w } = bugWorld(on, {})
+  w.files.PIPELINE = JSON.stringify({ id: 'hello', version: 1, steps: [
+    { id: 'core', kind: 'talk', tools: ['Read'], craft: 'craft/name.md' },
+    { id: 'plan', kind: 'talk', needs: ['core'], tools: ['Read'], craft: 'craft/review.md' },
+  ] })
+  w.files['/proj/.bmuz/state.json'] = JSON.stringify({ pipeline: 'hello', current: 'plan', status: 'working', results: {}, resultsBy: {}, retries: {}, finished: [], blocked: null, startedAt: 1 })
+  await start($, true)
+  expect(events(w).find((j: any) => j.ev === 'step.moved')).toMatchObject({ step: 'plan' })
+  const st = JSON.parse(w.files['/proj/.bmuz/state.json'])
+  expect(st.current).not.toBe('plan')
+  expect(st.finished).toEqual([])
+})
