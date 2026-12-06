@@ -44,7 +44,7 @@
       "kind": "script",
       "needs": ["welcome-rules"],
       "description": "The record check over the whole GDD Ideate gathered (F242): every open question and Fixed line waits for Claude's ruling (answered, open, moot · true, conflict) before Define decides anything",
-      "run": ["node", "{plugin}/scripts/record.mjs", "sweep", "{\"source\": \"Define start\"}"]
+      "run": ["node", "{plugin}/scripts/record.mjs", "sweep", "{\"source\": \"Define start\", \"stage\": \"define\"}"]
     },
     {
       "id": "record-table",

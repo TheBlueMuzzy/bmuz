@@ -22,7 +22,7 @@
       "kind": "script",
       "needs": ["welcome"],
       "description": "The record check over the whole GDD (F242): every open question and Fixed line waits for Claude's ruling (answered, open, moot · true, conflict) before Design builds on it",
-      "run": ["node", "{plugin}/scripts/record.mjs", "sweep", "{\"source\": \"Design start\"}"]
+      "run": ["node", "{plugin}/scripts/record.mjs", "sweep", "{\"source\": \"Design start\", \"stage\": \"design\"}"]
     },
     {
       "id": "record-table",

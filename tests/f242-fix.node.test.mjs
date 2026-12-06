@@ -289,3 +289,79 @@ test('fix 13: a sweep records which stage it was for', () => {
     assert.equal(recOf(dir).sweep.stage, 'design')
   })
 })
+
+// ---- the engine's side (pure step logic in engine.js; the motor's tests are in plugin/tests/engine.test.tsx) ----
+const DESIGN = JSON.parse(readFileSync(new URL('../plugin/pipelines/design.json', import.meta.url), 'utf8'))
+test('fix 1: while the record turn is asked for between steps, the main chat may Read, Grep and Glob; helpers may not, and nothing writes', () => {
+  const state = { pipeline: 'design', current: null, status: 'idle', finished: ['welcome'], results: {}, retries: {}, recordAsk: 1 }
+  for (const tool of ['Read', 'Grep', 'Glob']) assert.equal(E.judgeTool(DESIGN, state, { tool, input: { file_path: '/p/.planning/GDD.md' } }, {}).allow, true, tool)
+  assert.equal(E.judgeTool(DESIGN, state, { tool: 'Read', agentId: 'a1', input: {} }, {}).allow, false)
+  for (const tool of ['Write', 'Edit', 'Bash']) assert.equal(E.judgeTool(DESIGN, state, { tool, input: { file_path: '/p/x.md', command: 'ls' } }, { dir: '/p' }).allow, false, tool)
+  // not asked for: between steps stays closed
+  assert.equal(E.judgeTool(DESIGN, { ...state, recordAsk: 0 }, { tool: 'Read', input: {} }, {}).allow, false)
+})
+test('fix 1: the record prompt names where to look: the GDD, and for a reconciles step its material and its note', () => {
+  const items = [{ id: 'q-aaaaaa', kind: 'question', chapter: 9, name: 'Content & Balance', text: 'Which symbols?', source: 'sketch-play-gdd', step: 'sketch-play-gdd' }]
+  const look = E.recordLook(DESIGN, items, {})
+  const text = E.recordPrompt(items, false, 0, look)
+  assert.match(text, /\.planning\/GDD\.md/)
+  assert.match(text, /Read, Grep and Glob/)
+  assert.ok(text.includes(E.reconcileNote(E.stepById(DESIGN, 'sketch-play-gdd'))), text)
+})
+test('fix 4: the card key of a conflict is the one record.mjs makes (Fixed line + clash)', () => {
+  assert.ok(E.CONFLICT_KEY_RE.test('conflict-f-1a2b3c-4d5e6f'))
+  assert.ok(!E.CONFLICT_KEY_RE.test('conflict-f-1a2b3c'))
+  const q = E.conflictQuestions([{ key: 'conflict-f-1a2b3c-4d5e6f', chapter: 8, name: 'Rulebook', fixed: '"x"', other: 'y', source: 'the art', options: ['The GDD: "x"', 'The art: "y"'] }])[0]
+  assert.deepEqual(q.options, ['The GDD: "x"', 'The art: "y"'])
+})
+test('fix 5: what an auto run left unruled is one line for the creative, with every id', () => {
+  const line = E.unruledQuestion([{ id: 'q-aaaaaa', text: 'Which symbols?' }, { id: 'f-bbbbbb', text: '"1 Board"' }])
+  assert.match(line, /^Not checked: /)
+  assert.ok(line.includes('q-aaaaaa') && line.includes('f-bbbbbb'))
+})
+test('fix 13: a resumed stage with no sweep on record runs its sweep and table steps again, once (the Sirius shape: past Design\'s start)', () => {
+  // Sirius Smugglers' state (2026-12-06), settled onto the new pipeline: the opening steps counted as done
+  const sirius = { pipeline: 'design', current: 'sketch-play', status: 'working', finished: ['welcome', 'sketches', 'sketch-prep', 'sketch-build', 'sims'], results: {}, retries: {} }
+  const settled = E.settleOld(DESIGN, sirius).state
+  assert.ok(settled.finished.includes('record-sweep') && settled.finished.includes('record-table'))
+  const again = E.resweep(DESIGN, settled)
+  assert.ok(again)
+  assert.ok(!again.finished.includes('record-sweep') && !again.finished.includes('record-table'))
+  assert.deepEqual(again.recordResweep, ['record-sweep', 'record-table'])
+  assert.equal(E.resweep(DESIGN, again), null, 'never twice')
+  // the next start doesn't count them done again
+  assert.equal(E.settleOld(DESIGN, again), null)
+  // when the current step ends, the sweep comes next
+  const after = E.finish({ ...again, current: 'sketch-play' }, E.stepById(DESIGN, 'sketch-play'), null)
+  assert.equal(E.nextStep(DESIGN, { ...after, current: null }).id, 'record-sweep')
+})
+test('fix 13: Design and Define pass their stage to the sweep', () => {
+  for (const id of ['design', 'define']) {
+    const p = JSON.parse(readFileSync(new URL(`../plugin/pipelines/${id}.json`, import.meta.url), 'utf8'))
+    const s = E.stepById(p, 'record-sweep')
+    assert.equal(JSON.parse(s.run[3]).stage, id)
+  }
+})
+test('contract: the fields the motor reads from record.mjs (queue, rule, answer, unruled) are the real script\'s', () => {
+  inDir(small(), dir => {
+    const q = cli(dir, 'queue', JSON.stringify({ chapters: [8], source: 's', step: 'write' }))
+    assert.equal(q.out.ok, true)
+    assert.ok(Array.isArray(q.out.added) && Array.isArray(q.out.pending))
+    for (const it of q.out.pending) for (const k of ['id', 'kind', 'chapter', 'name', 'text', 'source', 'step']) assert.ok(k in it, k)
+    const f = q.out.pending.find(p => p.kind === 'fixed')
+    const r = cli(dir, 'rule', JSON.stringify({ rulings: [{ id: f.id, ruling: 'conflict', other: 'z', source: 'the art' }] }))
+    assert.equal(r.out.ok, true)
+    assert.ok(Array.isArray(r.out.left))
+    for (const k of ['key', 'qid', 'chapter', 'name', 'fixed', 'other', 'source', 'options']) assert.ok(k in r.out.conflicts[0], k)
+    const bad = cli(dir, 'rule', JSON.stringify({ rulings: [{ id: 'q-000000', ruling: 'open' }] }))
+    assert.equal(bad.code, 1)
+    assert.ok(Array.isArray(bad.out.problems) && Array.isArray(bad.out.left) && typeof bad.out.say === 'string')
+    const a = cli(dir, 'answer', JSON.stringify({ key: r.out.conflicts[0].key, answer: 'the GDD' }))
+    assert.equal(a.code, 0)
+    const gone = cli(dir, 'answer', JSON.stringify({ key: r.out.conflicts[0].key, answer: 'the GDD' }))
+    assert.equal(gone.code, 1)
+    assert.equal(typeof gone.out.say, 'string')
+    const u = cli(dir, 'unruled', JSON.stringify({ step: 'write' }))
+    assert.ok(Array.isArray(u.out.unruled))
+  })
+})

@@ -331,7 +331,8 @@ async function finishSwitch($: any, dir: string, root: string, sw: any, sessionI
   if (entered.error) throw new Error(entered.error)
   // 1. The old record, copied once (a second pass after a crash must not copy the NEW state over it).
   const arch = `${bmuz}/${sw.archive}`
-  const files = ['state.json', 'journal.jsonl', 'last-card.md', ...sw.checkpoints]
+  // (F242 review fix 8: the record check's list, record.json, goes with the stage)
+  const files = ['state.json', 'journal.jsonl', 'last-card.md', 'record.json', ...sw.checkpoints]
   if (!(await $.fs.exists(`${arch}/state.json`))) {
     for (const f of files) {
       const text = await readText($, `${bmuz}/${f}`)
@@ -339,6 +340,9 @@ async function finishSwitch($: any, dir: string, root: string, sw: any, sessionI
     }
   }
   for (const f of files.slice(2)) if (await $.fs.exists(`${bmuz}/${f}`)) await $.process.run(['node', `${root}/scripts/rm.mjs`, `${bmuz}/${f}`])
+  // (the new stage starts with nothing waiting; the clashes still on the card, and the ones the creative settled, stay)
+  const oldRec = await readJson($, `${arch}/record.json`)
+  if (oldRec) await $.fs.write(`${bmuz}/record.json`, JSON.stringify({ pending: [], ruled: [], sweep: null, conflicts: oldRec.conflicts || {}, settled: oldRec.settled || [] }, null, 2))
   // 2. The stage list, 3. bmuz.json, 4. the new stage's state and the first line of its journal.
   const stages = (await readJson($, `${bmuz}/stages.json`)) || []
   const now = await $.clock.now()
@@ -362,7 +366,8 @@ async function finishSwitch($: any, dir: string, root: string, sw: any, sessionI
 // first and carries the phase ("enter", "on", "leave"), so a crash half way is finished at the next start.
 async function recordFiles($: any, root: string, pipelineId: string) {
   // (F216 review fixes 5–6: own.json, what each step's own calls changed, belongs to the run too)
-  const files = ['state.json', 'journal.jsonl', 'last-card.md', 'last-shown.md', 'own.json']
+  // (F242 review fix 8: and record.json, the record check's list: a side run neither inherits it nor is held by it)
+  const files = ['state.json', 'journal.jsonl', 'last-card.md', 'last-shown.md', 'own.json', 'record.json']
   try {
     for (const s of (await loadPipeline($, root, pipelineId)).pipeline.steps || []) if (E.NAME_RE.test(String(s.id))) files.push(`checkpoint-${s.id}.json`)
   } catch (err) { /* a pipeline that won't load has no checkpoints to move */ }
@@ -848,8 +853,13 @@ async function craftOf($: any, step: any) {
 async function checkpoint($: any, step: any) {
   // (a "writes" path may carry a slug from an earlier result: .planning/research/discover-{slug}.md)
   const files = E.writesOf(step, vars())
-  if (!files.length) return
+  // F242 review fix 8: a step that puts items in the record (it writes the GDD, or reconciles chapters) saves the record
+  // check's list too, so an undo, a go-back or a rollback puts it back with the GDD (".bmuz/…" is never a project path:
+  // the loop below and rollback's path check pass it by; rollback puts it back itself)
+  const withRecord = files.includes(GDD_FILE) || (Array.isArray(step.reconciles) && step.reconciles.length > 0)
+  if (!files.length && !withRecord) return
   const saved: Record<string, any> = {}
+  if (withRecord) saved[RECORD_JSON] = await readText($, `${ctx.dir}/${RECORD_JSON}`)
   for (const f of files) {
     if (!E.isPattern(f)) { saved[f] = await readText($, `${ctx.dir}/${f}`); continue }
     // (a pattern, content/data/*.json: the files it matches now are saved, and the list, so an undo can delete new ones)
@@ -926,6 +936,13 @@ async function rollback($: any, step: any) {
   let saved: any
   try { saved = JSON.parse(text) } catch (err) { return [] }
   const undone: string[] = []
+  // (F242 review fix 8: the record check's list, as it was before the step)
+  if (saved && typeof saved === 'object' && RECORD_JSON in saved) {
+    const was = saved[RECORD_JSON]
+    if (was === null) { if (await $.fs.exists(`${ctx.dir}/${RECORD_JSON}`)) await $.process.run(['node', `${ctx.root}/scripts/rm.mjs`, `${ctx.dir}/${RECORD_JSON}`]) }
+    else await $.fs.write(`${ctx.dir}/${RECORD_JSON}`, String(was))
+    undone.push(RECORD_JSON)
+  }
   // (F216 review fix 5: a talk or flow step changes files through its own Write / Edit calls, and those are recorded:
   // only they are put back — a file it never touched, or a value the creative changed meanwhile, like a Dev Kit save,
   // stays theirs. A step that may run Bash (Setup) can change files unseen, so it is put back the old way, whole.)
@@ -1026,38 +1043,74 @@ async function settle($: any, step: any, verdict: any, result: any) {
 // A step that writes the GDD (its "writes" has it: the checkpoint is the GDD before it) or reads material for chapters
 // ("reconciles") puts their items on the pending list. Returns null when done, else why it couldn't.
 const GDD_FILE = '.planning/GDD.md'
+const RECORD_JSON = '.bmuz/record.json'
+// The record script's answer (one JSON line), or { ok: false, say } when it couldn't run.
+async function runRecord($: any, cmd: string, arg: any) {
+  try {
+    const ran: any = await $.process.run(['node', `${ctx.root}/scripts/record.mjs`, cmd, JSON.stringify(arg)], { cwd: ctx.dir, timeoutMs: 60000 })
+    const out = JSON.parse(String(ran?.stdout ?? '').trim().split('\n').pop() || 'null')
+    return out && typeof out === 'object' ? out : { ok: false, say: 'no answer from record.mjs' }
+  } catch (err) {
+    return { ok: false, say: String(err).slice(0, 200) }
+  }
+}
 async function queueRecord($: any, step: any) {
   const writes = E.writesOf(step, vars()).includes(GDD_FILE)
   const chapters = Array.isArray(step.reconciles) ? step.reconciles : []
   if (!writes && !chapters.length) return null
   const arg = { ...(writes ? { checkpoint: `.bmuz/checkpoint-${step.id}.json` } : {}), chapters, source: step.title || step.description || step.id, step: step.id }
-  let out: any = null
-  try {
-    const ran: any = await $.process.run(['node', `${ctx.root}/scripts/record.mjs`, 'queue', JSON.stringify(arg)], { cwd: ctx.dir, timeoutMs: 60000 })
-    out = JSON.parse(String(ran?.stdout ?? '').trim().split('\n').pop() || 'null')
-  } catch (err) {
-    out = { ok: false, say: String(err).slice(0, 200) }
-  }
-  if (!out || !out.ok) {
+  const out: any = await runRecord($, 'queue', arg)
+  if (!out.ok) {
     await journal($, { ev: 'record.queue', step: step.id, ok: false, why: out?.say ?? null })
     return `the record check couldn't list what this step changed (${String(out?.say ?? 'no answer from record.mjs').slice(0, 200)})`
   }
   await journal($, { ev: 'record.queue', step: step.id, ok: true, chapters, added: (out.added || []).map((i: any) => i.id) })
   return null
 }
+// The items waiting. (review fix 12) A list that is there but can't be read is never "nothing waits": { broken }.
+async function recordRead($: any) {
+  const text = await readText($, `${ctx.dir}/${RECORD_JSON}`)
+  if (text === null) return { items: [] as any[], broken: null as string | null }
+  try {
+    const j = JSON.parse(text)
+    if (!j || typeof j !== 'object' || (j.pending !== undefined && !Array.isArray(j.pending))) throw new Error('not the record check\'s list')
+    return { items: Array.isArray(j.pending) ? j.pending : [], broken: null }
+  } catch (err) {
+    return { items: [] as any[], broken: `the record check's list ${RECORD_JSON} can't be read (${String(err).slice(0, 120)}), so BMUZ can't tell what waits for a ruling and holds here` }
+  }
+}
 async function recordPending($: any) {
-  const j = await readJson($, `${ctx.dir}/.bmuz/record.json`)
-  return j && Array.isArray(j.pending) ? j.pending : []
+  return (await recordRead($)).items
 }
 // Between steps: anything waiting gets its rulings in a turn of its own before the next step starts. Returns true when
-// it asked (or stopped: asked RECORD_ASKS times with items still waiting — the run never moves past them by itself).
+// it asked (or stopped). An interactive run stops after RECORD_ASKS asks with items still waiting ("bmuz go" asks again);
+// an auto run never halts here (review fix 5): what still waits is taken off as "unruled" (the GDD as it was, nothing
+// counted true or answered), noted for the creative with its ids, and the run carries on.
 async function recordTurn($: any) {
-  const items = await recordPending($)
+  const { items, broken } = await recordRead($)
+  if (broken) {
+    await journal($, { ev: 'record.broken', why: broken })
+    $.ui.toast(`BMUZ: ${broken}`)
+    await $.prompt.submit({ text: `BMUZ engine: ${broken}. Tell the creative in one plain line that the file needs mending (or "bmuz doctor"), then end your turn.` })
+    return true
+  }
   if (!items.length) {
     if (ctx.state.recordAsk) { ctx.state = { ...ctx.state, recordAsk: 0 }; await save($) }
     return false
   }
   const n = ctx.state.recordAsk || 0
+  if (n >= E.RECORD_ASKS && ctx.auto) {
+    const out: any = await runRecord($, 'unruled', { step: ctx.state.finished[ctx.state.finished.length - 1] ?? '' })
+    if (out.ok) {
+      const left = Array.isArray(out.unruled) ? out.unruled : items
+      ctx.state = { ...ctx.state, recordAsk: 0 }
+      await addQuestions($, 'record-check', [{ question: E.unruledQuestion(left) }])
+      await journal($, { ev: 'record.unruled', items: left.map((i: any) => i.id), asked: n })
+      await save($)
+      return false
+    }
+    await journal($, { ev: 'record.unruled', ok: false, why: out.say ?? null })
+  }
   if (n >= E.RECORD_ASKS) {
     ctx.state = { ...ctx.state, recordAsk: 0 }
     await journal($, { ev: 'record.stuck', items: items.map((i: any) => i.id), asked: n })
@@ -1069,8 +1122,32 @@ async function recordTurn($: any) {
   ctx.state = { ...ctx.state, recordAsk: n + 1 }
   await journal($, { ev: 'record.ask', items: items.map((i: any) => i.id), n: n + 1 })
   await save($)
-  await $.prompt.submit({ text: E.recordPrompt(items, ctx.auto, n) })
+  await $.prompt.submit({ text: E.recordPrompt(items, ctx.auto, n, E.recordLook(ctx.pipeline, items, vars())) })
   return true
+}
+// (review fix 4) The creative's answers to the record check's conflicts, recorded by the prompt hook in
+// .bmuz/record-answers.json and applied here, at a turn's end (the GDD is never written inside the prompt hook). One that
+// fails stays queued and is tried again at the next turn's end; the failure is journaled and told to Claude with the
+// next message (recordNote).
+const RECORD_ANSWERS = '.bmuz/record-answers.json'
+let recordNote: string | null = null
+const recordNoted = new Set<string>()
+async function applyRecordAnswers($: any) {
+  const text = await readText($, `${ctx.dir}/${RECORD_ANSWERS}`)
+  if (text === null) return
+  let list: any[] = []
+  try { list = JSON.parse(text) } catch (err) { list = [] }
+  if (!Array.isArray(list) || !list.length) return
+  const left: any[] = []
+  for (const a of list) {
+    const out: any = await runRecord($, 'answer', { key: a.key, answer: a.answer })
+    await journal($, { ev: 'record.answer', key: a.key, ok: !!out.ok, said: String(out.say ?? (out.ok ? 'applied' : '')).slice(0, 200) })
+    if (out.ok) continue
+    left.push(a)
+    const why = `the creative's answer to question ${a.n ?? ''} (${a.key}) couldn't be written into the GDD yet: ${String(out.say ?? 'no answer from record.mjs').slice(0, 200)}. BMUZ tries again at the end of each turn; nothing to do unless it keeps failing.`
+    if (!recordNoted.has(why)) { recordNoted.add(why); recordNote = `BMUZ engine: ${why}` }
+  }
+  await $.fs.write(`${ctx.dir}/${RECORD_ANSWERS}`, JSON.stringify(left, null, 2))
 }
 // The rulings (mcp__bmuz__record), any time: between steps when asked, or in a talk step whose step_done was held.
 async function recordTool($: any, e: any) {
@@ -1347,14 +1424,16 @@ async function recordAnswerLines($: any, text: string) {
   await $.fs.write(`${ctx.dir}/.bmuz/decisions.md`, E.decisionsMd(out.decisions))
   await saveQuestions($, out.list)
   await journal($, { ev: 'answers', answered: answers.map((a: any) => ({ n: a.n, key: a.key, answer: a.answer })) })
-  // (F242 task 3: a conflict the record check found, answered: its Open Question in the GDD is closed by id)
-  for (const a of answers.filter((x: any) => /^conflict-f-[0-9a-f]{6}$/.test(String(x.key)))) {
-    try {
-      const ran: any = await $.process.run(['node', `${ctx.root}/scripts/record.mjs`, 'answer', JSON.stringify({ key: a.key, answer: a.answer })], { cwd: ctx.dir, timeoutMs: 60000 })
-      await journal($, { ev: 'record.answer', key: a.key, ok: ran?.exitCode === 0, said: String(ran?.stdout ?? '').trim().slice(0, 200) })
-    } catch (err) {
-      await journal($, { ev: 'record.answer', key: a.key, ok: false, said: String(err).slice(0, 200) })
-    }
+  // (F242 task 3, review fix 4: a conflict the record check found, answered: only recorded here; it is applied to the GDD
+  // at the turn's end, by applyRecordAnswers, and kept until it is)
+  const conflicts = answers.filter((x: any) => E.CONFLICT_KEY_RE.test(String(x.key)))
+  if (conflicts.length) {
+    let queued: any[] = []
+    try { queued = JSON.parse((await readText($, `${ctx.dir}/${RECORD_ANSWERS}`)) ?? '[]') } catch (err) { queued = [] }
+    if (!Array.isArray(queued)) queued = []
+    queued.push(...conflicts.map((a: any) => ({ n: a.n, key: a.key, answer: a.answer, at: day })))
+    await $.fs.write(`${ctx.dir}/${RECORD_ANSWERS}`, JSON.stringify(queued, null, 2))
+    await journal($, { ev: 'record.answer.queued', keys: conflicts.map((a: any) => a.key) })
   }
   return E.answersNote(answers)
 }
@@ -1696,7 +1775,13 @@ async function stepDone($: any, e: any) {
   const result = E.mergeAgain(ctx.state.againKept && ctx.state.againKept[step.id], fresh)
   if (again === true) return againTo($, step, result)
   // F242: the step can't end while anything in the record waits for a ruling (no try is used: nothing failed)
-  const hold = E.recordHold(await recordPending($))
+  // (review fix 12: a record list that can't be read holds too, saying why)
+  const rec = await recordRead($)
+  if (rec.broken) {
+    await journal($, { ev: 'record.broken', step: step.id, why: rec.broken })
+    return { result: `BMUZ engine: ${rec.broken}. The step can't end until it is mended (no try is used); tell the creative in one plain line.` }
+  }
+  const hold = E.recordHold(rec.items)
   if (hold) {
     await journal($, { ev: 'record.hold', step: step.id })
     return { result: hold }
@@ -2294,7 +2379,9 @@ async function decisionTool($: any, e: any) {
   turnSaid.lines.push({ id: r.id, text: r.text, ...(e.tool_use_id ? { at: String(e.tool_use_id) } : {}) })
   // (F242: what it put in the record waits for rulings: named now, so they're ruled before the step ends)
   const waiting = await recordPending($)
-  const rule = waiting.length ? ` The record check now waits for your ruling on these (${E.RECORD_TOOL}, before the step can end):\n${E.recordLines(waiting)}\nThen` : ' Then'
+  // (review fix 12: an "answers" id that isn't an open question any more is said, never passed over)
+  const stale = out.stale ? ` Note: ${String(out.stale).slice(0, 300)}. If it answers another open question, call ${E.DECISION_TOOL} again with that question's id.` : ''
+  const rule = waiting.length ? `${stale} The record check now waits for your ruling on these (${E.RECORD_TOOL}, before the step can end):\n${E.recordLines(waiting)}\nThen` : `${stale} Then`
   return { result: JSON.stringify({ say: r.text, then: `Write exactly the "say" text now, as text in your reply.${rule} ${carryOnWords('the decision')}` }) }
 }
 
@@ -2902,6 +2989,17 @@ export const register: Register = on => {
       await journal($, { ev: 'wrap', step: ctx.state.current ?? null, skipped: old.skipped, empties: old.empties, why: 'made on an older pipeline: these steps were added under work already finished, so they count as done' })
       ctx.state = old.state
     }
+    // F242 review fix 13: a stage resumed with no whole-GDD check on record for it (Sirius Smugglers, past Design's start
+    // when the check came in) runs its sweep and table steps once more, before the next step; state.recordResweep marks
+    // it done for good. (A side run's record is its own: never here.)
+    if (!ctx.side && ctx.state.status !== 'done') {
+      const rec = await readJson($, `${ctx.dir}/${RECORD_JSON}`)
+      const again = rec && rec.sweep && rec.sweep.stage === ctx.pipeline.id ? null : E.resweep(ctx.pipeline, ctx.state)
+      if (again) {
+        await journal($, { ev: 'record.resweep', steps: again.recordResweep, why: 'no whole-GDD record check on record for this stage: it runs once, before the next step' })
+        ctx.state = again
+      }
+    }
     const moved = E.movedBack(ctx.pipeline, ctx.state)
     if (moved) {
       await journal($, { ev: 'step.moved', step: ctx.state.current, why: `step "${ctx.state.current}" now needs ${(E.stepById(ctx.pipeline, ctx.state.current).needs || []).filter((n: string) => !ctx.state.finished.includes(n)).map((n: string) => `"${n}"`).join(', ')} first (the pipeline changed since it started): put back between steps` })
@@ -3202,6 +3300,12 @@ export const register: Register = on => {
       return next(e)
     }
     if (await $.fs.exists(`${ctx.dir}/.bmuz/test-fault-prompt`)) throw new Error('injected fault (test)')
+    // F242 review fix 4: a conflict answer that couldn't be written into the GDD at a turn's end is told to Claude with the
+    // next message (the engine's own or the creative's), once
+    if (recordNote) {
+      e = { ...(e as any), context: [...((e as any).context ?? []), recordNote] } as any
+      recordNote = null
+    }
     const kind = (e as any).origin?.kind
     const text = String((e as any).text)
     if (kind === 'task-notification') {
@@ -3497,6 +3601,8 @@ export const register: Register = on => {
     stepInBox = null // (review fix 9: a step-in box never asked this turn is dropped)
     askClosedThisTurn = false
     if (!ctx) return r
+    // F242 review fix 4: the record check's conflict answers the prompt hook recorded are applied now, at the turn's end
+    if (!ctx.broken) await applyRecordAnswers($)
     // F231: a stall the watchdog held while this turn ran is judged now (the engine's own work belongs here).
     if (heldStall && pending) heldStall = null
     if (heldStall && (await judgeHeldStall($))) {
