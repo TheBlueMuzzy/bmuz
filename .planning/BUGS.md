@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 7 (P0 0 · P1 2 · P2 2 · P3 3)
+Open: 8 (P0 0 · P1 2 · P2 3 · P3 3)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -47,6 +47,11 @@ Evidence: ~/Documents/dev/.scratch/bmuz-garden-ideate/run-output.txt line 1; fou
 Decision journal line can take its step from the payload
 Steps: 1. Record a decision whose payload carries its own step field 2. Read the decision line in .bmuz/journal.jsonl · Expected: The decision line names the step BMUZ was on · Actual: register.tsx:1993 writes step and then spreads payload after it, so a step in the payload overwrites the current step (TypeScript flags TS2783). Found by the editor during F241, from commit 0691e3cd; not seen going wrong live · How often: not seen live
 <!-- /bmuz bug:b009 -->
+### B011 · P2 · open · found 2026-12-06
+<!-- bmuz bug:b011 -->
+Players & Opponents can finish without writing GDD chapter 5
+Steps: 1. Design, step players (headless design-garden, .scratch/bmuz-garden-design, 2026-12-06) 2. Claude hands back chapters with only "11" · Expected: the step is refused until chapter 5 (Platform & Play, the growth chart's "worked out" level) is handed back · Actual: step.done accepted with chapters {"11"} only; chapter 5 stayed at "chosen" and the headless check "the GDD's chapters end where the growth chart says" failed (9/10). Older than F241 (the players step, its craft note and players-gdd are untouched by it) · How often: once in one headless run
+<!-- /bmuz bug:b011 -->
 
 ## Fixed (newest first)
 ### B010 · P1 · won't fix 2026-12-06 · not a bug, withdrawn · found 2026-12-06 in Sirius Smugglers, Design · 1 of 10 · Sketches, Round 1
