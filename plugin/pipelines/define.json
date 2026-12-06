@@ -40,9 +40,25 @@
       "craft": "craft/define-welcome-rules.md"
     },
     {
+      "id": "record-sweep",
+      "kind": "script",
+      "needs": ["welcome-rules"],
+      "description": "The record check over the whole GDD Ideate gathered (F242): every open question and Fixed line waits for Claude's ruling (answered, open, moot · true, conflict) before Define decides anything",
+      "run": ["node", "{plugin}/scripts/record.mjs", "sweep", "{\"source\": \"Define start\", \"stage\": \"define\"}"]
+    },
+    {
+      "id": "record-table",
+      "kind": "script",
+      "needs": ["record-sweep"],
+      "description": "The whole-GDD check as one table (item · chapter · ruling · why), shown in the chat and on the project page",
+      "run": ["node", "{plugin}/scripts/record.mjs", "table"],
+      "writes": [".planning/record-check.md", ".planning/record-check-all.md", ".planning/project-page.html"],
+      "show": ".planning/record-check.md"
+    },
+    {
       "id": "decides",
       "kind": "talk",
-      "needs": ["welcome-rules"],
+      "needs": ["record-table"],
       "when": "{convert}",
       "no": "2.1",
       "title": "What Your Rulebook Decides",

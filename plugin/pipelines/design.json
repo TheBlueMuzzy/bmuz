@@ -18,9 +18,25 @@
       "craft": "craft/design-welcome.md"
     },
     {
+      "id": "record-sweep",
+      "kind": "script",
+      "needs": ["welcome"],
+      "description": "The record check over the whole GDD (F242): every open question and Fixed line waits for Claude's ruling (answered, open, moot · true, conflict) before Design builds on it",
+      "run": ["node", "{plugin}/scripts/record.mjs", "sweep", "{\"source\": \"Design start\", \"stage\": \"design\"}"]
+    },
+    {
+      "id": "record-table",
+      "kind": "script",
+      "needs": ["record-sweep"],
+      "description": "The whole-GDD check as one table (item · chapter · ruling · why), shown in the chat and on the project page",
+      "run": ["node", "{plugin}/scripts/record.mjs", "table"],
+      "writes": [".planning/record-check.md", ".planning/record-check-all.md", ".planning/project-page.html"],
+      "show": ".planning/record-check.md"
+    },
+    {
       "id": "sketches",
       "kind": "talk",
-      "needs": ["welcome"],
+      "needs": ["record-table"],
       "no": "3.1",
       "title": "The Core Loop",
       "description": "The game's core loop on one page you can play (from its real art where it has some), before anything else in Design; numbers questions may come along",
@@ -90,9 +106,10 @@
       "id": "sketch-play-gdd",
       "kind": "script",
       "needs": ["sketch-play"],
-      "description": "What playing the core loop showed, into the GDD (Decisions, Open Questions)",
+      "description": "What playing the core loop showed, into the GDD (Decisions, Open Questions); the core loop is built from the real art and rules, so the Rulebook's and Content & Balance's items are checked against what it read (F242)",
       "run": ["node", "{plugin}/scripts/gdd.mjs", "step", "sketch-play", "loose"],
-      "writes": [".planning/GDD.md", ".planning/project-page.html"]
+      "writes": [".planning/GDD.md", ".planning/project-page.html"],
+      "reconciles": [8, 9]
     },
     {
       "id": "order",
@@ -201,9 +218,10 @@
       "kind": "script",
       "part": "sketches",
       "needs": ["variation-play"],
-      "description": "What the variation sketches showed, into the GDD (Decisions, Open Questions)",
+      "description": "What the variation sketches showed, into the GDD (Decisions, Open Questions); a sketch result is material for the Rulebook and Content & Balance, so their items are checked against it (F242)",
       "run": ["node", "{plugin}/scripts/gdd.mjs", "step", "variation-play", "loose"],
-      "writes": [".planning/GDD.md", ".planning/project-page.html"]
+      "writes": [".planning/GDD.md", ".planning/project-page.html"],
+      "reconciles": [8, 9]
     },
     {
       "id": "rules-ask",

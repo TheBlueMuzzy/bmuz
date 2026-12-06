@@ -97,7 +97,8 @@ const STEP_KEYS = {
   // orders (F241 task 8): the parts this step puts in order (its result "order": [{ part, why, risks }]); againTo (F241 task
   // 10): a "sends" step that hands back "again": true goes back to that earlier step, which runs again with everything after
   // it (a sketch reworked, the next wave of sketches built), its own result kept and merged with the next one
-  talk: ['tools', 'craft', 'done', 'writes', 'handoff', 'results', 'wrapTo', 'recap', 'lines', 'opening', 'must', 'mustIf', 'collects', 'follows', 'sends', 'orders', 'againTo'],
+  // reconciles (F242): the GDD chapters the step reads material for; their items wait for the record check when it ends
+  talk: ['tools', 'craft', 'done', 'writes', 'handoff', 'results', 'wrapTo', 'recap', 'lines', 'opening', 'must', 'mustIf', 'collects', 'follows', 'sends', 'orders', 'againTo', 'reconciles'],
   // line (F232): the gate's question and options come from that script box
   gate: ['question', 'options', 'approve', 'backTo', 'line', 'auto'],
   // show: a .md file the script wrote; after the step passes, the engine shows it to the creative word for word
@@ -107,10 +108,10 @@ const STEP_KEYS = {
   // results (F216 review fix 11): keys the script hands back in its last line of JSON ({"results": {…}}), for a later "when"
   // stageEnd (F234): the step that shows the stage's end, with its "I didn't ask about …" list: a reopen redoes it and
   // everything after it
-  script: ['run', 'writes', 'done', 'show', 'loop', 'results', 'stageEnd'],
+  script: ['run', 'writes', 'done', 'show', 'loop', 'results', 'stageEnd', 'reconciles'],
   // stuck (F216): a .md file the done-check writes when the step is stuck twice; said before the last try
   // protect (F216 review fix 2b): true = its helpers can't change the plan files, package.json's scripts, or empty a test
-  flow: ['workflow', 'args', 'agentTools', 'writes', 'craft', 'done', 'stuck', 'protect'],
+  flow: ['workflow', 'args', 'agentTools', 'writes', 'craft', 'done', 'stuck', 'protect', 'reconciles'],
 }
 const DONE_KEYS = {
   'result-has': ['type', 'key'],
@@ -257,6 +258,9 @@ export function checkPipeline(p) {
         if (s.sends.missed !== undefined && !(isList(s.lines) && s.lines.includes(s.sends.missed))) problems.push(`${at}: "sends": "${s.sends.missed}" isn't one of its "lines" (missed)`)
       }
     }
+    // (F242) reconciles: the GDD chapters this step reads material for (the rulebook, the art, a Drive file, a sketch
+    // result); when it finishes, the record check lists their open questions and Fixed lines for Claude's ruling
+    if (s.reconciles !== undefined && !(Array.isArray(s.reconciles) && s.reconciles.length && s.reconciles.every(n => Number.isInteger(n) && n >= 1 && n <= 14) && new Set(s.reconciles).size === s.reconciles.length)) problems.push(`${at}: "reconciles" must be a list of GDD chapter numbers (1–14), each once, like [8, 9]`)
     if (s.must !== undefined) {
       if (!(isList(s.must) && s.must.length)) problems.push(`${at}: "must" must be a list of the line ids the step always says`)
       else for (const id of s.must) if (!(s.lines || []).includes(id)) problems.push(`${at}: "must" line "${id}" isn't one of the step's "lines"`)
@@ -575,7 +579,8 @@ export function settleOld(p, state) {
   const under = new Set()
   const walk = id => {
     for (const n of (stepById(p, id) || {}).needs || []) {
-      if (finished.has(n) || under.has(n) || n === state.current || !stepById(p, n)) continue
+      // (F242 review fix 13: the record check's steps set to run again on resume stay to run)
+      if (finished.has(n) || under.has(n) || n === state.current || !stepById(p, n) || (state.recordResweep || []).includes(n)) continue
       under.add(n)
       walk(n)
     }
@@ -1374,6 +1379,8 @@ export function judgeTool(p, state, call, opts = {}) {
   if (call.tool === PLAN_TOOL && !call.agentId) return { allow: true }
   // F235 task 5: so is a decision or a cut said in passing (written into the GDD by the motor through gdd.mjs)
   if (call.tool === DECISION_TOOL && !call.agentId) return { allow: true }
+  // F242: and the record check's rulings (asked for between steps, or when step_done is held for them)
+  if (call.tool === RECORD_TOOL && !call.agentId) return { allow: true }
   // F229: a research flow's helper may run the source check's own link test (check-sources.mjs --dead '<url>' …), the
   // one command it needs before its report is checked; the plugin's path is outside the project, so it is let through
   // here, exactly that command, only while research runs (a research step, or the creative's own research).
@@ -1412,6 +1419,9 @@ export function judgeTool(p, state, call, opts = {}) {
   // step_done, an undo, a gate going back, a retry about to start) the engine owns the next move.
   if (state.status === 'done') return { allow: true }
   if (state.status === 'idle' && !state.current && state.finished.length === 0) return { allow: true }
+  // F242 review fix 1: the record turn reads what it rules on. Between steps, while the engine asks for the record check's
+  // rulings, the main chat may Read, Grep and Glob (never a helper; still no writes).
+  if (!call.agentId && state.status === 'idle' && !state.current && state.recordAsk && RECORD_READ_TOOLS.includes(call.tool)) return { allow: true }
   if (state.status === 'idle') return { allow: false, why: `BMUZ engine: between steps; the engine starts the next one itself. End your turn (or the creative says "bmuz go").` }
   // F215: while a pipeline runs, a file Claude or a helper writes or edits stays inside the project and out of the
   // engine's own .bmuz folder, whatever tools the step allows (the bug pipeline writes tests and fixes code there).
@@ -1731,7 +1741,8 @@ export function rebuildFromJournal(pipelineId, lines) {
     if (j.ev === 'step.done') s = finish(s, { id: j.step }, j.result || null)
     if (j.ev === 'wrap') s = applyWrap(s, j.skipped || [], j.empties || {})
     if (j.ev === 'step.skip') s = applyWrap(s, [j.step], j.empties || {})
-    // (F234: the engine's plan for a step, and a reopen at the stage's end)
+    // (F242 review fix 13: the record check's steps set to run once more)
+    if (j.ev === 'record.resweep' && Array.isArray(j.steps)) s = { ...s, finished: s.finished.filter(id => !j.steps.includes(id)), skipped: (s.skipped || []).filter(id => !j.steps.includes(id)), recordResweep: j.steps }    // (F234: the engine's plan for a step, and a reopen at the stage's end)
     if (['skip', 'confirm', 'ask'].includes(j.ev) && j.step && j.plan) s = { ...s, asked: { ...(s.asked || {}), [j.step]: j.plan } }
     if (j.ev === 'reopen' && j.step) {
       const asked = { ...(s.asked || {}) }
@@ -2869,7 +2880,94 @@ export const THERE_KINDS = ['fixed', 'decided']
 export const DECIDED_TOOL = 'mcp__bmuz__decided'
 // F235 task 5 (finding 1): a decision or a cut the creative says in passing, at any step
 export const DECISION_TOOL = 'mcp__bmuz__decision'
-export const PASSING_RULE = `In passing: when the creative decides something or cuts something on the way ("ignore that mode, it doesn't work, I'm abandoning it", "the first player is random"), even outside this step's questions, it goes into the design document now: call ${DECISION_TOOL} {"decision": "what was decided, in a few words", "said": "their exact words", "cut": true when it drops a part of the game, "rule": "the Fixed rule it drops, word for word from the GDD (a cut only)", "answers": "the open question it answers, word for word from the GDD's Open Questions, if any"}, write the line it returns word for word, then carry on exactly where the step was.`
+export const PASSING_RULE = `In passing: when the creative decides something or cuts something on the way ("ignore that mode, it doesn't work, I'm abandoning it", "the first player is random"), even outside this step's questions, it goes into the design document now: call ${DECISION_TOOL} {"decision": "what was decided, in a few words", "said": "their exact words", "cut": true when it drops a part of the game, "rule": "the Fixed rule it drops, word for word from the GDD (a cut only)", "answers": "the id of the open question it answers (q-xxxxxx, from the record check), if any", "chapters": [the GDD chapter numbers it touches]}, write the line it returns word for word, then carry on exactly where the step was. (F242: the record check then lists those chapters' open questions and Fixed lines for your ruling.)`
+
+// ---- F242: the record check (plugin/scripts/record.mjs keeps the items; the engine holds until each is ruled) ----
+// Whenever something enters the GDD (a step's write, a decision said in passing, a step that read material and names the
+// chapters in "reconciles"), the items of the chapters it touched wait in .bmuz/record.json. The engine doesn't move on
+// while any wait: step_done is refused (no try used), and between steps it asks for the rulings in a turn of its own.
+export const RECORD_TOOL = 'mcp__bmuz__record'
+export const RECORD_RULINGS = { question: ['answered', 'open', 'moot'], fixed: ['true', 'conflict'] }
+// (asked again at most this many times when a turn ends with items still waiting; then the run stops and says so)
+export const RECORD_ASKS = 3
+const recordWhere = it => (it.name ? it.name : it.chapter ? `chapter ${it.chapter}` : 'no chapter')
+export function recordLines(items) {
+  return (items || []).map(it => `- ${it.id} · ${recordWhere(it)} · ${it.kind === 'fixed' ? `Fixed: ${it.text} → true · conflict` : `question: ${it.text} → answered · open · moot`}`).join('\n')
+}
+const RECORD_HOW = `Call ${RECORD_TOOL} {"rulings": [{"id": "q-…", "ruling": "answered", "answer": "what answers it", "source": "where it says so"}, {"id": "q-…", "ruling": "open", "why": "…"}, {"id": "q-…", "ruling": "moot", "why": "why it no longer matters"}, {"id": "f-…", "ruling": "conflict", "other": "the other side, quoted word for word", "source": "where it says so"}, {"ids": ["f-…", "f-…"], "ruling": "true"}]}: a question → answered · open · moot; a Fixed line → true · conflict. Every id gets its own ruling (a group names each id); nothing is ruled for you and nothing is matched by its words. Rule from what the record and the material really say (the GDD, the rulebook, the art, the creative's words): an answer given in other words is still "answered".`
+// The step_done refusal while items wait (null = none wait).
+export function recordHold(items) {
+  if (!items || !items.length) return null
+  return `BMUZ engine: the record check isn't finished: ${items.length} item${items.length === 1 ? '' : 's'} of the GDD wait${items.length === 1 ? 's' : ''} for your ruling (no try is used). ${RECORD_HOW} Then call ${ENGINE_TOOL} again.\n${recordLines(items)}`
+}
+// (review fix 1) what the record turn may use to read: the GDD and the material the items came from
+export const RECORD_READ_TOOLS = ['Read', 'Grep', 'Glob']
+export const RECORD_GDD = '.planning/GDD.md'
+// Where to look, for the record turn: the GDD, and for each step that put items on the list, the material it read or
+// wrote (its own "writes" and the ones of the steps it built on) and, for a step that reconciles chapters, its note.
+export function recordLook(p, items, vars = {}) {
+  const lines = [`Where to look: the GDD is ${RECORD_GDD} (Read it; Grep finds an item's words). In this turn you may use Read, Grep and Glob; nothing else until the rulings are in.`]
+  const ids = [...new Set((items || []).map(i => i.step).filter(Boolean))]
+  for (const id of ids) {
+    const s = stepById(p, id)
+    if (!s) continue
+    const files = [...new Set([...(s.needs || []).flatMap(n => writesOf(stepById(p, n) || {}, vars)), ...writesOf(s, vars)])]
+      .filter(f => f !== RECORD_GDD && !isPattern(f) && !/project-page\.html$/.test(f))
+    lines.push(`- ${s.title || s.description || s.id}${files.length ? `. The material it read or wrote: ${files.join(', ')}` : ''}`)
+    const note = reconcileNote(s)
+    if (note) lines.push(`  ${note}`)
+  }
+  return lines
+}
+// The engine's own message between steps: rule what's waiting before the next step starts. look = recordLook's lines.
+export function recordPrompt(items, auto, n = 0, look = []) {
+  const sources = [...new Set((items || []).map(i => i.source).filter(Boolean))]
+  const lines = [`BMUZ engine: record check — this message comes from the BMUZ engine, not the creative. ${sources.length ? `${sources.join('; ')} entered the record` : 'Something entered the record'}, so before BMUZ moves on, each item below needs your ruling.${n ? ` (Asked again: ${items.length} still wait.)` : ''}`]
+  lines.push(RECORD_HOW)
+  if (Array.isArray(look) && look.length) lines.push(...look)
+  lines.push(auto
+    ? 'Auto run: the creative is away. Rule from the record and the material; never ask and never wait. A conflict reaches them by itself, as a numbered question on the next card and an Open Question in the GDD.'
+    : "Don't ask the creative about these: a conflict reaches them by itself, as a numbered question on the next card and an Open Question in the GDD.")
+  lines.push('After the rulings, write one short line saying what changed (like "Closed 2 open questions; 1 conflict for you on the card."), then end your turn: the engine carries on by itself.')
+  lines.push(recordLines(items))
+  return lines.join('\n')
+}
+// A step that reads material for chapters: told up front that their items wait for its ruling when it ends.
+export function reconcileNote(step, names = []) {
+  if (!Array.isArray(step.reconciles) || !step.reconciles.length) return ''
+  return `Record check (F242): this step reads material for GDD chapter${step.reconciles.length > 1 ? 's' : ''} ${step.reconciles.map((n, i) => (names[i] ? `${n} (${names[i]})` : n)).join(', ')}. When it ends, the engine lists their open questions and Fixed lines for your ruling: note as you read what answers a question, makes one moot, or says something other than a Fixed line (both sides, word for word).`
+}
+// A conflict ruled: a numbered question for the card, both sides quoted (the creative answers it by number).
+export function conflictQuestions(conflicts) {
+  const cap = s => String(s || '').charAt(0).toUpperCase() + String(s || '').slice(1)
+  return (conflicts || []).map(c => ({
+    key: c.key,
+    q: `${c.name || `Chapter ${c.chapter}`}: the GDD says ${c.fixed}, ${c.source} says "${c.other}". Which holds?`,
+    kind: 'choice',
+    // (review fix 3: record.mjs names the two sides; picking one's words applies it)
+    options: Array.isArray(c.options) && c.options.length === 2 ? c.options : [`The GDD: ${c.fixed}`, `${cap(c.source)}: "${c.other}"`],
+  }))
+}
+// (review fix 4) a card answer that is a conflict's: its key, as record.mjs makes it (the Fixed line's id + the clash's)
+export const CONFLICT_KEY_RE = /^conflict-f-[0-9a-f]{6}-[0-9a-f]{6}$/
+// (review fix 5) an auto run asked RECORD_ASKS times: what still waits is noted for the creative, never ruled for them
+export function unruledQuestion(items) {
+  return `Not checked: the record check's rulings for ${items.map(i => i.id).join(', ')} never came in an auto run, so nothing was closed or confirmed. Each stays in the GDD as it was: ${items.map(i => `${i.id} "${String(i.text).slice(0, 80)}"`).join('; ')}`
+}
+// (review fix 13) A stage resumed with no whole-GDD check on record for it (started before the check existed, like
+// Sirius Smugglers past Design's start): its sweep and table steps run again, once, before the next step. Returns the
+// new state, or null. state.recordResweep marks it done for good (settleOld leaves those steps alone).
+export const RESWEEP_STEPS = ['record-sweep', 'record-table']
+export function resweep(p, state) {
+  if (!state || state.recordResweep || !Array.isArray(state.finished)) return null
+  const steps = RESWEEP_STEPS.filter(id => stepById(p, id) && state.finished.includes(id))
+  if (!steps.length) return null
+  return { ...state, finished: state.finished.filter(id => !steps.includes(id)), skipped: (state.skipped || []).filter(id => !steps.includes(id)), recordResweep: steps }
+}
+// The conflicts as the creative sees them now: numbered as the card numbers them (qs = the list's entries, with n).
+export function conflictsBlock(qs) {
+  return `The record check found ${qs.length === 1 ? 'a conflict' : `${qs.length} conflicts`} for you (answer by number any time, like "${qs.length ? qs[0].n : 1} the GDD"):\n\n${questionsBlock(qs)}`
+}
 export const REOPEN_TOOL = 'mcp__bmuz__reopen'
 // F241 task 9: the creative changes the order of work mid-stage ("let's do the look first"); journaled plan.change
 export const PLAN_TOOL = 'mcp__bmuz__plan'
