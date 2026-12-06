@@ -4,7 +4,7 @@
 // Runs one at a time in project/. Prints PASS/FAIL per check; exits 1 on any FAIL.
 import { spawn, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as E from '../plugin/hooks/engine.js'
 
@@ -184,15 +184,13 @@ const CHART = {
 // F227: the creative's Design answers for the garden race (bmuz-design-doc.html "Example · Design, filled in": the
 // Flow, Rule A / Rule B for hail, the Seed cards' first rows), from the GDD Define left (tests/fixtures/garden-defined).
 const GARDEN_DESIGN = {
+  // (F241 core first: Design opens with the core-loop page — a test run presses ➤ Send itself — then the order of work,
+  // then the variation sketches where the order puts them)
   sketches: { 'Build them in this order?': 'Yes, build them' },
-  'sketch-play': {
-    // (F236: "Played it?" first, then "Did it answer?")
-    'Played S01?': 'Here are my values',
-    'Pasted values (after "Here are my values")': 'speed: 3, size: 2',
-    'Played S02?': 'I played it',
-    'Did S01 answer the question?': 'Yes, keep what it showed',
-    'Did S02 answer the question?': 'Yes, keep what it showed',
-  },
+  'sketch-play': { 'Did <sketch> answer its question? (any sketch)': 'Yes, keep these values' },
+  order: { 'Work in this order?': 'Yes, this order' },
+  variations: { 'Build them in this order?': 'Yes, build them' },
+  'variation-play': { 'Did <sketch> answer its question? (any sketch)': 'Yes, keep these values' },
   'rules-ask': { 'Before we start, want me to read the rulebooks of the closest games?': 'No, start now' },
   flow: {
     'Walk me through one turn, step by step': "1. Draw two cards. 2. Play one card: plant a seed in one of your rows, or send weather to one of your friend's rows. 3. Any row with three blooms scores and is cleared. 4. Your friend's turn. Rule A / Rule B, to test: hail destroys one bloom (A) or the whole row (B).",
@@ -250,7 +248,8 @@ const GARDEN_DEVELOP = {
 const gardenScratch = given => {
   const name = process.env.BMUZ_SCRATCH || given
   if (!/^bmuz-(garden|f\d+)-[a-z0-9-]+$/.test(name)) throw new Error(`the garden scenarios use .scratch/bmuz-garden-* (or a feature's bmuz-f<n>-*) folders only, not ${name}`)
-  const dir = join(here, '..', '..', '.scratch', name)
+  // (a worktree under .scratch: its scratch folders sit beside it)
+  const dir = basename(join(here, '..', '..')) === '.scratch' ? join(here, '..', '..', name) : join(here, '..', '..', '.scratch', name)
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
   return dir
@@ -481,13 +480,19 @@ const scenarios = {
     const read = f => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : null)
     const js = journalOf(dir)
     const starts = [...new Set(js.filter(j => j.ev === 'step.start').map(j => j.step))]
-    const UP_TO_REVIEW = ['welcome', 'sketches', 'sketch-prep', 'sketch-build', 'sims', 'sketch-play', 'sketch-play-gdd', 'rules-ask', 'flow', 'flow-rb', 'flow-check', 'flow-check-rb', 'flow-check-gdd', 'sections', 'sections-rb', 'rules-done', 'content', 'content-fill', 'balance', 'balance-fill', 'time', 'time-gdd', 'scope2', 'scope2-gdd', 'scope2-report', 'scope2-report-gdd', 'players-read', 'players-read-gdd', 'players', 'players-gdd', 'tdd-start', 'look', 'look-build', 'look-pick', 'look-gdd', 'screens', 'screens-gdd', 'plan', 'plan-write', 'change-gdd', 'change-rb', 'review-show', 'review']
-    check('F227 (design): Design ran 3.0–3.10 in order to the Blueprint Review; rulebook research skipped on "No"; "change" only on a "Not yet"', JSON.stringify(starts) === JSON.stringify(UP_TO_REVIEW) && js.some(j => j.ev === 'step.skip' && j.step === 'rules-research') && js.some(j => j.ev === 'step.skip' && j.step === 'change'), `${starts.join(' ')} | ${trailOf(js.slice(-8))}`)
+    // (F241 core first: the core loop, then the order of work, then the parts in the order Claude set — each part whole —
+    // then the Build Plan and the Review; the variation round's build steps only when its list isn't empty)
+    const OPENING = ['welcome', 'sketches', 'sketch-prep', 'sketch-due', 'sketch-build', 'sims', 'sketch-play', 'sketch-play-gdd', 'order', 'order-save']
+    const PARTS_RUN = ['variations', 'rules-ask', 'flow', 'flow-rb', 'flow-check', 'flow-check-rb', 'flow-check-gdd', 'sections', 'sections-rb', 'rules-done', 'content', 'content-fill', 'balance', 'balance-fill', 'time', 'time-gdd', 'scope2', 'scope2-gdd', 'scope2-report', 'scope2-report-gdd', 'players-read', 'players-read-gdd', 'players', 'players-gdd', 'tdd-start', 'look', 'look-build', 'look-pick', 'look-gdd', 'screens', 'screens-gdd', 'variation-play-gdd']
+    const MAYBE = ['variation-prep', 'variation-due', 'variation-build', 'variation-sims', 'variation-play']
+    const CLOSING = ['plan', 'plan-write', 'change-gdd', 'change-rb', 'review-show', 'review']
+    const middle = starts.slice(OPENING.length, starts.length - CLOSING.length)
+    check('F227 + F241 (design): the core loop, the order, every part (in the order set), then 3.9–3.10 to the Blueprint Review; rulebook research skipped on "No"; "change" only on a "Not yet"', JSON.stringify(starts.slice(0, OPENING.length)) === JSON.stringify(OPENING) && JSON.stringify(starts.slice(-CLOSING.length)) === JSON.stringify(CLOSING) && PARTS_RUN.every(id => middle.includes(id)) && middle.every(id => PARTS_RUN.includes(id) || MAYBE.includes(id)) && js.some(j => j.ev === 'step.skip' && j.step === 'rules-research') && js.some(j => j.ev === 'step.skip' && j.step === 'change'), `${starts.join(' ')} | ${trailOf(js.slice(-8))}`)
     check('F227 (design): an auto run never approves: the gate asked the script\'s box and stopped', js.some(j => j.ev === 'gate.pending' && j.step === 'review' && j.question === 'Ready to build?' && JSON.stringify(j.options) === JSON.stringify(['Not yet: change something', 'Approve: start building'])) && !js.some(j => j.ev === 'step.done' && j.step === 'approved'), trailOf(js.slice(-6)))
-    scriptChecks(dir, out, 'design', js, ['design.welcome', 'design.sketches', 'design.sketches.list', 'design.sketches.order', 'design.sketch.played', 'design.sketch.answered', 'design.rulebook', 'design.rulebook.research', 'design.rulebook.flow', 'design.rulebook.flow.here', 'design.rulebook.flow.ok', 'design.rulebook.win', 'design.rulebook.setup', 'design.rulebook.pieces', 'design.rulebook.action', 'design.rulebook.secret', 'design.rulebook.names', 'design.content', 'design.content.kinds', 'design.content.columns', 'design.content.balance', 'design.content.playtest', 'design.time', 'design.scope2', 'design.scope2.added', 'design.scope2.report', 'design.scope2.pitch', 'design.players', 'design.players.read', 'design.players.ai', 'design.players.long', 'design.players.defaults', 'design.players.needs', 'design.look', 'design.look.refs', 'design.look.pick', 'design.look.motion', 'design.look.sound', 'design.screens', 'design.screens.map', 'design.screens.eyes', 'design.screens.choose', 'design.screens.end', 'design.screens.style', 'design.screens.teach', 'design.plan'])
+    scriptChecks(dir, out, 'design', js, ['design.welcome', 'design.core', 'design.order', 'design.order.ok', 'design.sketches', 'design.sketches.list', 'design.sketches.order', 'design.sketch.played', 'design.sketch.answered', 'design.rulebook', 'design.rulebook.research', 'design.rulebook.flow', 'design.rulebook.flow.here', 'design.rulebook.flow.ok', 'design.rulebook.win', 'design.rulebook.setup', 'design.rulebook.pieces', 'design.rulebook.action', 'design.rulebook.secret', 'design.rulebook.names', 'design.content', 'design.content.kinds', 'design.content.columns', 'design.content.balance', 'design.content.playtest', 'design.time', 'design.scope2', 'design.scope2.added', 'design.scope2.report', 'design.scope2.pitch', 'design.players', 'design.players.read', 'design.players.ai', 'design.players.long', 'design.players.defaults', 'design.players.needs', 'design.look', 'design.look.refs', 'design.look.pick', 'design.look.motion', 'design.look.sound', 'design.screens', 'design.screens.map', 'design.screens.eyes', 'design.screens.choose', 'design.screens.end', 'design.screens.style', 'design.screens.teach', 'design.plan'])
     const manifest = JSON.parse(read('.planning/research/sketches/sketches.json') || '{"sketches":[]}')
     const pages = manifest.sketches.filter(s => !s.numbers).map(s => read(s.file) || '')
-    check('F227 (design): the sketches on the list were built as real pages (changed from the starter, "Copy values for Claude" kept) and are on the project page', manifest.sketches.length >= 2 && pages.length > 0 && pages.every(p => /Copy values for Claude/.test(p) && !/<title>S1: Sketch name<\/title>/.test(p)) && manifest.sketches.every(s => (read('.planning/project-page.html') || '').includes(String(s.file || s.sim || '').split('/').pop().replace(/\.sim\.mjs$/, ''))) && js.some(j => j.ev === 'flow.launched' && j.workflow === 'bmuz:sketch-flow'), JSON.stringify(manifest.sketches.map(s => [s.id, s.file || s.sim])))
+    check('F227 (design): the sketches on the list were built as real pages (changed from the starter, "Copy values for Claude" kept) and are on the project page', manifest.sketches.length >= 1 && pages.length > 0 && pages.every(p => /Copy values for Claude/.test(p) && !/<title>S1: Sketch name<\/title>/.test(p)) && manifest.sketches.every(s => (read('.planning/project-page.html') || '').includes(String(s.file || s.sim || '').split('/').pop().replace(/\.sim\.mjs$/, ''))) && js.some(j => j.ev === 'flow.launched' && j.workflow === 'bmuz:sketch-flow'), JSON.stringify(manifest.sketches.map(s => [s.id, s.file || s.sim])))
     const rb = read('.planning/design/RULEBOOK.md') || ''
     check('F227 (design): the rulebook in Muzzy\'s order, the Flow numbered, a Rule A / Rule B and a dated Development Log entry', ['## Overview', '## Components', '## How to Win', '## Setup', '## Gameplay', '### The Flow', '## Game End', '## Scoring', '## Keywords', '## Development Log'].every((h, i, a) => rb.indexOf(h) >= 0 && (i === 0 || rb.indexOf(h) > rb.indexOf(a[i - 1]))) && /\n1\. Draw two cards/.test(rb) && /Rule A/.test(rb) && /\n- v0\.1 · \d{4}-\d{2}-\d{2} · /.test(rb), rb.slice(0, 900))
     const tables = JSON.parse(read('.planning/design/tables.json') || '{"tables":{}}').tables
@@ -502,6 +507,64 @@ const scenarios = {
   // F236: Design's sketches with the garden race, from where Define left it, stopped once sketch-play is done: each sketch
   // handed back with its card (the page opened for them: a test run says it would), "Played it?" before "Did it answer?",
   // sketch by sketch, and no bare wait.
+  // F241 tasks 8–13 (Muzzy 2026-12-05 on Sirius Smugglers, a finished board game being made digital) and core first
+  // (Muzzy 2026-12-06, "1. yes open design"): Design opens with the core loop on one page, built in; the creative's note
+  // says it missed the mark → the "missed" box and a rework, with no values and no ➤ Send → rebuilt → played again and
+  // kept → THEN the order of work, from what playing it showed. The GDD is a copy of his Sirius Smugglers test project's
+  // (read only; skipped when it isn't on this machine). Stopped once the order is approved.
+  async 'design-finished'() {
+    const from = process.env.BMUZ_SIRIUS || join(here, '..', '..', 'games', 'sirius-smugglers-bmuz-test')
+    const src = [join(from, '.planning', 'GDD.md'), join(here, '..', '..', '..', 'games', 'sirius-smugglers-bmuz-test', '.planning', 'GDD.md')].find(f => existsSync(f))
+    if (!src) { console.log('SKIP  design-finished: no Sirius Smugglers GDD on this machine (BMUZ_SIRIUS)'); return }
+    const dir = gardenScratch('bmuz-f241-sirius')
+    mkdirSync(join(dir, '.planning', 'research'), { recursive: true })
+    writeFileSync(join(dir, '.planning/GDD.md'), readFileSync(src, 'utf8'))
+    const so = join(dirname(src), 'research', 'ideate-so-far.json')
+    if (existsSync(so)) writeFileSync(join(dir, '.planning/research/ideate-so-far.json'), readFileSync(so, 'utf8'))
+    const MISSED = "This is off the mark: it isn't how the game works. On a computer you drag a card onto a Planet; there's no Next button. It needs a rework."
+    writeFileSync(join(dir, 'bmuz.json'), JSON.stringify({ pipeline: 'design', testAnswers: {
+      order: { 'Work in this order?': 'Yes, this order' },
+      sketches: { 'Build them in this order?': 'Yes, build them' },
+      'send:once': MISSED,
+      'sketch-play': {
+        '<sketch> missed the mark. What next? (any sketch)': 'Rework it',
+        'Rebuild <sketch> this way? (any sketch)': 'Yes, rebuild it',
+        'Did <sketch> answer its question? (any sketch)': 'Yes, keep these values',
+      },
+      'rules-ask': { 'Before we start, want me to read the rulebooks of the closest games?': 'No, start now' },
+    } }, null, 2))
+    const ordered = () => journalOf(dir).some(j => j.ev === 'step.done' && j.step === 'order')
+    const out = await runCollect(dir, 'bmuz go', `${TOOLS} ToolSearch mcp__bmuz__say mcp__bmuz__plan WebSearch WebFetch`, ordered, 3_000_000)
+    writeFileSync(join(dir, 'run-output.txt'), out)
+    const js = journalOf(dir)
+    const done = id => js.find(j => j.ev === 'step.done' && j.step === id)
+    const at = (ev, step) => js.findIndex(j => j.ev === ev && j.step === step)
+    const starts = js.filter(j => j.ev === 'step.start').map(j => j.step)
+    const firstStarts = [...new Set(starts)]
+    check('F241 core first (design): Design opened with the core loop: welcome, then its list, build and play, into the GDD, all before the order step started', JSON.stringify(firstStarts.slice(0, 8)) === JSON.stringify(['welcome', 'sketches', 'sketch-prep', 'sketch-due', 'sketch-build', 'sims', 'sketch-play', 'sketch-play-gdd']) && at('step.done', 'sketch-play-gdd') >= 0 && at('step.done', 'sketch-play-gdd') < at('step.start', 'order'), starts.join(' '))
+    const plan = done('sketches')?.result?.plan || []
+    const pages = plan.filter(x => !x.numbers)
+    check('F241 core first (design): the opening list is ONE core-loop page (with the GDD rules for a turn), no feel sketch', pages.length === 1 && pages[0].kind === 'core' && Array.isArray(pages[0].rules) && pages[0].rules.length > 0, JSON.stringify(plan.map(x => [x.id, x.kind, x.numbers, (x.rules || []).length])))
+    const wave1 = done('sketch-due')?.result?.due || []
+    check('F241 task 9 (design): the first wave built only the core loop (and numbers), no feel sketch', wave1.length > 0 && wave1.every(x => x.kind !== 'feel'), JSON.stringify(wave1.map(x => [x.id, x.kind])))
+    check('F241 task 11 (design): each brief carried its reads, Platform & Play and the mouse input (computer first)', wave1.filter(x => !x.numbers).every(x => Array.isArray(x.reads) && x.reads.length > 0 && /mouse|drag/i.test(x.input || '')), JSON.stringify(wave1.map(x => [x.id, x.input])))
+    const noted = js.find(j => j.ev === 'sketch.note' && j.missed)
+    const sk = noted?.sketch
+    const missedAt = js.findIndex(j => j.ev === 'line' && j.line === 'design.sketch.missed')
+    check('F241 task 10 (design, B010): the core loop the creative said missed went to the "missed" box with no ➤ Send and no values', !!sk && sk === pages[0]?.id && missedAt >= 0 && !js.some(j => j.ev === 'sketch.sent' && j.sketch === sk && js.indexOf(j) < missedAt) && js.some(j => j.ev === 'sketch.missed' && j.sketch === sk && j.got === false), trailOf(js.filter(j => /^sketch\.|^send\./.test(j.ev) || /^design\.sketch/.test(j.line || ''))).slice(0, 900))
+    const againAt = js.findIndex(x => x.ev === 'again')
+    check('F241 task 10 (design, L5): "Yes, keep these values" was never asked for it before the rework', !js.some(j => j.ev === 'line' && j.line === 'design.sketch.answered' && JSON.stringify(j.box || '').includes(sk) && js.indexOf(j) < againAt), '')
+    const again = js[againAt]
+    const rebuilt = againAt >= 0 && js.slice(againAt).some(j => j.ev === 'step.done' && j.step === 'sketch-build')
+    check('F241 task 10 (design, L6): rework talked through (how it works now), then back to the build for it, rebuilt', js.some(j => j.ev === 'line' && j.line === 'design.sketch.rework') && !!again && again.to === 'sketch-due' && (again.rework || []).includes(sk) && rebuilt, trailOf(js.slice(againAt, againAt + 12)))
+    const kept = (done('sketch-play')?.result?.answers || []).find(a => a && a.id === sk)
+    check('F241 core first (design): the rebuilt core loop was played again and kept before the order', !!kept && /^yes\b/i.test(String(kept.answer || '')), JSON.stringify(done('sketch-play')?.result || null).slice(0, 400))
+    const order = (done('order')?.result?.order || []).map(x => x.part)
+    const orderLine = js.find(j => j.ev === 'line' && j.line === 'design.order')
+    check('F241 core first (design): the order card came after the core loop was kept, says what playing it showed, and the order (every part once) was approved', !!orderLine && js.indexOf(orderLine) > at('step.done', 'sketch-play-gdd') && /Playing the core loop showed: \S/.test(orderLine.text || '') && order.length === 8 && new Set(order).size === 8, `${order.join(' → ')} | ${String(orderLine?.text || '').slice(0, 700)}`)
+    check('F241 task 12 (L7): no line said "your game" about a bug', !js.some(j => j.ev === 'line' && /^bug\./.test(j.line || '') && /your game/i.test(j.text || '')), '')
+  },
+
   async 'design-sketches'() {
     const dir = gardenScratch('bmuz-garden-sketches')
     mkdirSync(join(dir, '.planning'), { recursive: true })
@@ -520,7 +583,7 @@ const scenarios = {
     const order = play.filter(j => (j.ev === 'line' && /^design\.sketch\.(played|got|answered)$/.test(j.line)) || j.ev === 'sketch.sent')
       .map(j => j.ev === 'sketch.sent' ? `sent:${j.sketch}` : `${j.line.split('.').pop()}:${((j.box ? j.box.question : j.text) || '').match(/S\d+/)?.[0] || ''}`)
     const want = pages.flatMap(s => [`played:${s.id}`, `sent:${s.id}`, `got:${s.id}`, `answered:${s.id}`])
-    check(`F241 (design): each sketch page (${pages.map(s => s.id).join(', ')}): card → sent (a test press) → "Got your values" → "Did it answer its question?"`, pages.length >= 2 && JSON.stringify(order) === JSON.stringify(want), `${order.join(' ')} (want ${want.join(' ')})`)
+    check(`F241 (design): each sketch page (${pages.map(s => s.id).join(', ')}): card → sent (a test press) → "Got your values" → "Did it answer its question?"`, pages.length >= 1 && JSON.stringify(order) === JSON.stringify(want), `${order.join(' ')} (want ${want.join(' ')})`)
     check('F241 (design): no "Played it?" box was handed out', !play.some(j => j.ev === 'line' && j.kind === 'box' && /^Played /.test(j.box?.question || '')), '')
     check('F241 (design): each press went through the real listener (send.listen, send.test 200, sketch.sent via send), and it stopped with the step', js.some(j => j.ev === 'send.listen' && j.port) && pages.every(s => js.some(j => j.ev === 'send.test' && j.sketch === s.id && j.status === 200) && js.some(j => j.ev === 'sketch.sent' && j.sketch === s.id && j.via === 'send' && !j.ignored)) && js.some(j => j.ev === 'send.stop'), trailOf(js.filter(j => /^send\.|^sketch\./.test(j.ev))))
     const opened = play.filter(j => j.ev === 'page.open' && j.file)

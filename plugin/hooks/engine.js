@@ -87,12 +87,17 @@ const STEP_KEYS = {
   // otherwise it is skipped like a wrapped-up step (it counts as finished and hands back nothing)
   // no + title (F232): the script's step number ("2.3") and name ("The Pitch"), for the band ("Define · 3 of 8 · The
   // Pitch"); onBack: the step runs only when a gate sent the creative back to it (Define's Concept Lock "Not yet")
-  common: ['id', 'kind', 'needs', 'description', 'timeoutMs', 'always', 'retries', 'when', 'no', 'title', 'onBack'],
+  // part (F241 task 8): the step belongs to that part of the stage's work; the step that "orders" lists the parts, and its
+  // result's "order" is the order they run in (Design's plan step). needs stay the hard rules.
+  common: ['id', 'kind', 'needs', 'description', 'timeoutMs', 'always', 'retries', 'when', 'no', 'title', 'onBack', 'part'],
   // lines (F232): the script lines the step may say (plugin/script.md); opening: the ones it must say first;
   // must: the ones it always says, so step_done is refused until each was handed out (the rest depend on the game)
   // collects (F234): what the step asks for — [{ field, what, chapter, line, neededBy }]; the engine reads the GDD first
   // and asks only what is still open (askPlan)
-  talk: ['tools', 'craft', 'done', 'writes', 'handoff', 'results', 'wrapTo', 'recap', 'lines', 'opening', 'must', 'mustIf', 'collects', 'follows', 'sends'],
+  // orders (F241 task 8): the parts this step puts in order (its result "order": [{ part, why, risks }]); againTo (F241 task
+  // 10): a "sends" step that hands back "again": true goes back to that earlier step, which runs again with everything after
+  // it (a sketch reworked, the next wave of sketches built), its own result kept and merged with the next one
+  talk: ['tools', 'craft', 'done', 'writes', 'handoff', 'results', 'wrapTo', 'recap', 'lines', 'opening', 'must', 'mustIf', 'collects', 'follows', 'sends', 'orders', 'againTo'],
   // line (F232): the gate's question and options come from that script box
   gate: ['question', 'options', 'approve', 'backTo', 'line', 'auto'],
   // show: a .md file the script wrote; after the step passes, the engine shows it to the creative word for word
@@ -219,6 +224,13 @@ export function checkPipeline(p) {
     if (s.no !== undefined && !(typeof s.no === 'string' && /^\d+\.\d+$/.test(s.no))) problems.push(`${at}: "no" must be the script's step number, like "2.3"`)
     if (s.title !== undefined && !(typeof s.title === 'string' && s.title.trim())) problems.push(`${at}: "title" must be the step's name, like "The Pitch"`)
     if (s.onBack !== undefined && typeof s.onBack !== 'boolean') problems.push(`${at}: "onBack" must be true or false`)
+    if (s.part !== undefined && !(typeof s.part === 'string' && NAME_RE.test(s.part))) problems.push(`${at}: "part" must be a part's name in lower case letters, digits and dashes`)
+    if (s.orders !== undefined && !(isList(s.orders) && s.orders.length >= 2 && s.orders.every(x => NAME_RE.test(x)) && new Set(s.orders).size === s.orders.length)) problems.push(`${at}: "orders" must be the list of parts it puts in order (2 or more names, each once)`)
+    if (s.orders !== undefined && !(isList(s.results) && s.results.includes('order'))) problems.push(`${at}: a step that "orders" hands back "order": add it to its "results"`)
+    if (s.againTo !== undefined) {
+      if (typeof s.againTo !== 'string' || !byId.has(s.againTo)) problems.push(`${at}: "againTo" must be an earlier step's id`)
+      if (!s.sends) problems.push(`${at}: "againTo" is for a step that "sends" (a sketch reworked or the next wave built)`)
+    }
     problems.push(...collectsProblems(s, at))
     if (s.stageEnd !== undefined && s.stageEnd !== true) problems.push(`${at}: "stageEnd" must be true (or left out)`)
     if (s.lines !== undefined && !(isList(s.lines) && s.lines.every(id => /^[a-z][a-z0-9.-]*$/.test(id)))) problems.push(`${at}: "lines" must be a list of script line ids, like ["define.pitch"]`)
@@ -235,9 +247,14 @@ export function checkPipeline(p) {
     // (F241: "sends": the step waits for a sketch page's "➤ Send to Claude" — { wait, noted, got, answer }, its own lines)
     if (s.sends !== undefined) {
       if (!s.sends || typeof s.sends !== 'object' || Array.isArray(s.sends)) problems.push(`${at}: "sends" must be {"wait", "noted", "got", "answer"}: the step's own line ids`)
-      else for (const k of SENDS_KEYS) {
-        const id = s.sends[k]
-        if (!(isList(s.lines) && s.lines.includes(id))) problems.push(`${at}: "sends": "${id}" isn't one of its "lines" (${k})`)
+      else {
+        for (const k of SENDS_KEYS) {
+          const id = s.sends[k]
+          if (!(isList(s.lines) && s.lines.includes(id))) problems.push(`${at}: "sends": "${id}" isn't one of its "lines" (${k})`)
+        }
+        // (F241 task 10: "missed", the box for a sketch that missed the mark: asked with no values, it ends the wait)
+        for (const k of Object.keys(s.sends)) if (![...SENDS_KEYS, ...SENDS_MORE].includes(k)) problems.push(`${at}: "sends" has an unknown key "${k}" (${[...SENDS_KEYS, ...SENDS_MORE].join(', ')})`)
+        if (s.sends.missed !== undefined && !(isList(s.lines) && s.lines.includes(s.sends.missed))) problems.push(`${at}: "sends": "${s.sends.missed}" isn't one of its "lines" (missed)`)
       }
     }
     if (s.must !== undefined) {
@@ -312,7 +329,102 @@ export function checkPipeline(p) {
     const j = ids.indexOf(s.wrapTo)
     if (j <= i) problems.push(`step "${s.id}": "wrapTo" "${s.wrapTo}" is not a later step`)
   })
+  problems.push(...partProblems(p))
   return problems
+}
+
+// F241 task 8: the parts a stage's plan step puts in order. One step "orders"; every part it lists has steps, every step's
+// part is on its list, and each part's steps come after the plan step (they need it, directly or through other steps).
+function partProblems(p) {
+  const steps = p.steps.filter(s => s && typeof s === 'object')
+  const orders = steps.filter(s => isList(s.orders))
+  const parted = steps.filter(s => typeof s.part === 'string')
+  if (!orders.length) return parted.length ? [`step "${parted[0].id}" has a "part", but no step "orders" the parts`] : []
+  if (orders.length > 1) return [`only one step may "orders" the parts (${orders.map(s => `"${s.id}"`).join(', ')} do)`]
+  const o = orders[0]
+  const out = []
+  for (const part of o.orders) if (!parted.some(s => s.part === part)) out.push(`step "${o.id}" orders part "${part}", and no step has that "part"`)
+  const byId = new Map(steps.map(s => [s.id, s]))
+  const after = id => {
+    const seen = new Set()
+    const walk = x => { if (seen.has(x) || !byId.has(x)) return false; seen.add(x); return x === o.id || (byId.get(x).needs || []).some(walk) }
+    return walk(id)
+  }
+  for (const s of parted) {
+    if (!o.orders.includes(s.part)) out.push(`step "${s.id}": part "${s.part}" isn't one that step "${o.id}" orders (${o.orders.join(', ')})`)
+    else if (!after(s.id)) out.push(`step "${s.id}" (part "${s.part}") must come after the plan step "${o.id}": it needs it, directly or through other steps`)
+  }
+  return out
+}
+
+// The plan's order of parts (F241 task 8): the "order" the finished plan step handed back, as part names, or null (no plan
+// step, not finished yet, or skipped). Items are { part, why, risks } or plain names.
+export function planOrder(p, state) {
+  const o = p && Array.isArray(p.steps) ? p.steps.find(s => isList(s.orders)) : null
+  if (!o || !state || !(state.finished || []).includes(o.id)) return null
+  const r = (state.resultsBy || {})[o.id] || {}
+  if (!Array.isArray(r.order) || !r.order.length) return null
+  return r.order.map(x => (x && typeof x === 'object' ? x.part : x)).filter(x => typeof x === 'string')
+}
+
+// What is wrong with an order for the parts (empty = fine): every part the plan step lists, once, nothing else; and the hard
+// rules, which are the steps' own needs: a part whose step needs a step of another part comes after that part (Design:
+// Scope & Risks' second pass after the rulebook, the content and Change Over Time; Screens & Menus after the rulebook).
+// (F241 core first: the core loop is played before the order is set at all, so Look & Sound needs no part of it.)
+export function orderProblems(p, order) {
+  const o = p.steps.find(s => isList(s.orders))
+  if (!o) return ['this stage has no plan step']
+  const items = Array.isArray(order) ? order.map(x => (x && typeof x === 'object' ? x.part : x)) : null
+  if (!items) return ['"order" must be a list of the parts, each { "part", "why" }']
+  const out = []
+  for (const x of items) if (!o.orders.includes(x)) out.push(`"${x}" isn't a part of this stage (the parts: ${o.orders.join(', ')})`)
+  for (const x of o.orders) if (!items.includes(x)) out.push(`the part "${x}" is missing from the order`)
+  const twice = items.filter((x, i) => items.indexOf(x) !== i)
+  if (twice.length) out.push(`${[...new Set(twice)].map(x => `"${x}"`).join(', ')} is in the order twice`)
+  if (out.length) return out
+  const partOf = id => (stepById(p, id) || {}).part
+  const seen = new Set()
+  for (const s of p.steps) {
+    if (!s.part) continue
+    for (const n of s.needs || []) {
+      const np = partOf(n)
+      if (!np || np === s.part) continue
+      const key = `${s.part}<${np}`
+      if (items.indexOf(np) > items.indexOf(s.part) && !seen.has(key)) {
+        seen.add(key)
+        out.push(`"${s.part}" needs "${np}" first (its step "${s.id}" needs "${n}"), so "${np}" comes before it`)
+      }
+    }
+  }
+  return out
+}
+
+// A plan change mid-stage (the creative's "let's do the look first"): the parts already started keep their places at the
+// front, in the order they ran; the rest follow as asked. The plan step's result keeps each part's "why". Returns the state.
+export function applyPlanChange(state, orderStepId, order, change = null) {
+  const r = (state.resultsBy || {})[orderStepId] || {}
+  const old = Array.isArray(r.order) ? r.order : []
+  const items = order.map(x => {
+    const part = x && typeof x === 'object' ? x.part : x
+    const was = old.find(y => (y && typeof y === 'object' ? y.part : y) === part)
+    return x && typeof x === 'object' ? { ...(was && typeof was === 'object' ? was : {}), ...x } : was || { part }
+  })
+  const changes = change ? [...(Array.isArray(r.changes) ? r.changes : []), change] : r.changes
+  const resultsBy = { ...(state.resultsBy || {}), [orderStepId]: { ...r, order: items, ...(changes ? { changes } : {}) } }
+  return { ...state, resultsBy, results: { ...(state.results || {}), order: items } }
+}
+
+// What is wrong with a plan change (empty = fine): the order's own problems, and a part already started (a step of it
+// finished, or running) can't move behind one that hasn't.
+export function planChangeProblems(p, state, order) {
+  const out = orderProblems(p, order)
+  if (out.length) return out
+  const items = order.map(x => (x && typeof x === 'object' ? x.part : x))
+  const started = new Set(p.steps.filter(s => s.part && ((state.finished || []).includes(s.id) || state.current === s.id) && !(state.skipped || []).includes(s.id)).map(s => s.part))
+  const firstOpen = items.findIndex(x => !started.has(x))
+  const late = firstOpen < 0 ? [] : items.slice(firstOpen).filter(x => started.has(x))
+  if (late.length) out.push(`${late.map(x => `"${x}"`).join(', ')} ${late.length > 1 ? 'are' : 'is'} already started, so ${late.length > 1 ? 'they stay' : 'it stays'} ahead of the parts not started yet`)
+  return out
 }
 
 // What is wrong with a pipeline's "next" (empty = fine). A {hole} must be a result some talk step hands back.
@@ -353,6 +465,8 @@ function dropSteps(state, drop) {
   const resultsBy = Object.fromEntries(Object.entries(state.resultsBy || {}).filter(([id]) => !drop.has(id)))
   const retries = Object.fromEntries(Object.entries(state.retries || {}).filter(([id]) => !drop.has(id)))
   const out = { ...state, finished, resultsBy, retries, ask: null, sketchWait: null, boxes: [], opened: null, said: null, results: state.resultsBy ? mergeResults(finished, resultsBy) : state.results }
+  // (F241: a step taken off loses what it kept across "again")
+  if (state.againKept) out.againKept = Object.fromEntries(Object.entries(state.againKept).filter(([id]) => !drop.has(id)))
   // A skipped step taken off the finished list runs for real next time.
   if (state.skipped) out.skipped = state.skipped.filter(id => !drop.has(id))
   return out
@@ -404,13 +518,111 @@ export function stepById(p, id) {
   return p.steps.find(s => s.id === id)
 }
 
-// The first step not yet finished whose needs are all finished.
+// The first step not yet finished whose needs are all finished. (F241 task 8: once the plan step has put the parts in order,
+// a ready step of an earlier part comes first; steps of no part, like the plan itself, before any part's. F241 core first
+// review: a part already started — a step of it run, not skipped — runs whole before a part not started, so an old state
+// whose order put a newer part first never jumps into it from the middle of another.)
 export function nextStep(p, state) {
-  for (const s of p.steps) {
-    if (state.finished.includes(s.id)) continue
-    if ((s.needs || []).every(n => state.finished.includes(n))) return s
+  const ready = p.steps.filter(s => !state.finished.includes(s.id) && (s.needs || []).every(n => state.finished.includes(n)))
+  if (!ready.length) return null
+  const order = planOrder(p, state)
+  if (!order) return ready[0]
+  const ran = new Set(p.steps.filter(s => s.part && state.finished.includes(s.id) && !(state.skipped || []).includes(s.id)).map(s => s.part))
+  const at = part => (order.includes(part) ? order.indexOf(part) : order.length)
+  const rank = s => (!s.part ? -1 : ran.has(s.part) ? at(s.part) : order.length + 1 + at(s.part))
+  return ready.reduce((best, s) => (rank(s) < rank(best) ? s : best), ready[0])
+}
+
+// ---- F241 task 10: again (a "sends" step's way back) ----
+// The steps "again" runs again: its againTo, every step that needs it (directly or through others), and the step itself.
+// state (F241 core first, 2026-12-06): a step after the sends step that is already finished was run under an older
+// pipeline (the order of work, run before the core loop moved ahead of it): a rework never throws that work away.
+export function againDrop(p, step, state = null) {
+  const drop = new Set([step.againTo, step.id])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const s of p.steps) if (!drop.has(s.id) && (s.needs || []).some(n => drop.has(n))) { drop.add(s.id); grew = true }
   }
+  if (state && Array.isArray(state.finished)) {
+    const after = new Set([step.id])
+    for (let grew = true; grew;) {
+      grew = false
+      for (const s of p.steps) if (!after.has(s.id) && (s.needs || []).some(n => after.has(n))) { after.add(s.id); grew = true }
+    }
+    for (const id of after) if (id !== step.id && state.finished.includes(id)) drop.delete(id)
+  }
+  return drop
+}
+
+// F241 core first (2026-12-06): a project made on an older pipeline whose current step now needs a step that hasn't run
+// (Design's order of work, now after the core loop) is put back between steps, so the steps it needs run first; the
+// motor journals it ("step.moved") and the rebuild does the same. null = nothing to put back. Finished steps stay finished.
+export function movedBack(p, state) {
+  if (!state || !state.current) return null
+  const s = stepById(p, state.current)
+  if (!s || (s.needs || []).every(n => (state.finished || []).includes(n))) return null
+  return { ...state, current: null, status: 'idle', startedAt: null, blocked: null, ask: null, opened: null, boxes: [], sketchWait: null }
+}
+
+// F241 core first review (main's ruling, 2026-12-06): a state made on an older pipeline may have finished steps that need a
+// step the newer pipeline put in under them (Sirius Smugglers: sketch-due under sketch-build; a finished order of work
+// over the core loop's whole round). Those steps count as done (skipped, like a wrap: they hand back nothing), so the
+// project carries on where it was and never goes back into work it already passed. Only steps a FINISHED step needs,
+// directly or through other such steps; the current one stays. Returns { state, skipped, empties } or null.
+export function settleOld(p, state) {
+  if (!state || !Array.isArray(state.finished)) return null
+  const finished = new Set(state.finished)
+  const under = new Set()
+  const walk = id => {
+    for (const n of (stepById(p, id) || {}).needs || []) {
+      if (finished.has(n) || under.has(n) || n === state.current || !stepById(p, n)) continue
+      under.add(n)
+      walk(n)
+    }
+  }
+  for (const id of state.finished) walk(id)
+  if (!under.size) return null
+  const skipped = p.steps.map(s => s.id).filter(id => under.has(id))
+  const empties = wrapEmpties(p, state, skipped)
+  return { state: applyWrap(state, skipped, empties), skipped, empties }
+}
+
+// A step's result kept across "again", merged with the next one: a list of { id } items by id (the later one wins: S03's
+// "rework" becomes its "yes"), other lists joined (nothing twice), anything else the later one.
+export function mergeAgain(prev, next) {
+  if (!prev || typeof prev !== 'object') return next
+  const out = { ...prev }
+  const idOf = x => (x && typeof x === 'object' && typeof x.id === 'string' ? x.id : null)
+  for (const [k, v] of Object.entries(next || {})) {
+    const old = out[k]
+    if (Array.isArray(v) && Array.isArray(old)) {
+      if ([...old, ...v].every(idOf)) {
+        const m = new Map(old.map(x => [x.id, x]))
+        for (const x of v) m.set(x.id, x)
+        out[k] = [...m.values()]
+      } else out[k] = [...old, ...v.filter(x => !old.some(y => JSON.stringify(y) === JSON.stringify(x)))]
+    } else out[k] = v
+  }
+  return out
+}
+
+// "again" needs a reason in the step's own answers: a sketch to rework, or one kept (the core loop kept lets the feel
+// sketches be built). Without one it would only show the same again. null = fine.
+export function againProblem(step, result) {
+  if (!step || !step.againTo) return `step "${step && step.id}" has no way back ("again" is for a step that can rework what it showed)`
+  const answers = Array.isArray(result && result.answers) ? result.answers : []
+  if (!answers.some(a => a && typeof a === 'object' && /^(rework|yes)\b/i.test(String(a.answer || '')))) {
+    return '"again": true goes back to build what this round decided: a sketch to rework ("answer": "rework", with "how") or one kept ("yes": the core loop kept lets the feel sketches be built). Neither is in "answers", so finish the step without "again"'
+  }
+  const rework = answers.filter(a => a && /^rework\b/i.test(String(a.answer || '')) && !(Array.isArray(a.how) ? a.how.length : String(a.how || '').trim()))
+  if (rework.length) return `${rework.map(a => a.id).join(', ')}: a rework needs "how", the way it should work now as agreed with the creative (from the GDD and their words), so the helper rebuilds it that way`
   return null
+}
+
+// Applies "again" to the state (the motor and the journal rebuild end the same): the steps are taken off, the step's result
+// so far is kept for its next run.
+export function applyAgain(state, step, drop, kept) {
+  return { ...dropSteps(state, drop), againKept: { ...(state.againKept || {}), [step.id]: kept }, current: null, status: 'idle', startedAt: null }
 }
 
 // How a session ended, from session.end's reason. Only these are a clean end; anything else
@@ -494,7 +706,7 @@ export function testAnswersProblem(cfg, testEnv) {
   if (!cfg || cfg.testAnswers === undefined) return null
   if (testEnv !== '1') return 'bmuz.json has "testAnswers", a setting for BMUZ\'s own tests only (it answers talk steps in the creative\'s place); it works only when BMUZ_TEST=1. Take it out of bmuz.json'
   const a = cfg.testAnswers
-  if (!a || typeof a !== 'object' || Array.isArray(a) || !Object.keys(a).every(k => NAME_RE.test(k))) return 'bmuz.json "testAnswers" must be an object of talk step ids, like {"direction": "..."}'
+  if (!a || typeof a !== 'object' || Array.isArray(a) || !Object.keys(a).every(k => NAME_RE.test(k) || /^send:(S\d{2,}|once)$/.test(k))) return 'bmuz.json "testAnswers" must be an object of talk step ids, like {"direction": "..."} (F241: or "send:S02" / "send:once": a sketch\'s test press, or a note typed instead)'
   return null
 }
 
@@ -1158,6 +1370,8 @@ export function judgeTool(p, state, call, opts = {}) {
   if (call.tool === IDEA_TOOL && !call.agentId) return { allow: true }
   // F234: "already decided" and "reopen" are step-ins too (the motor checks what each may touch)
   if ((call.tool === DECIDED_TOOL || call.tool === REOPEN_TOOL) && !call.agentId) return { allow: true }
+  // F241 task 9: so is a change to the order of work (the motor checks it keeps the hard rules)
+  if (call.tool === PLAN_TOOL && !call.agentId) return { allow: true }
   // F235 task 5: so is a decision or a cut said in passing (written into the GDD by the motor through gdd.mjs)
   if (call.tool === DECISION_TOOL && !call.agentId) return { allow: true }
   // F229: a research flow's helper may run the source check's own link test (check-sources.mjs --dead '<url>' …), the
@@ -1332,6 +1546,7 @@ export function finish(state, step, result) {
     flow: null, // a finished flow's launch record (and a "late" mark) must not follow the next step
     ask: null, // nor a talk step's open free question, its script boxes or its opening mark (F232)
     sketchWait: null, // (F241 review 3: nor a sketch waiting for ➤ Send to Claude)
+    ...(state.againKept && state.againKept[step.id] ? { againKept: Object.fromEntries(Object.entries(state.againKept).filter(([id]) => id !== step.id)) } : {}),
     boxes: [],
     opened: null,
     said: null, // (the lines this step handed out, for its "must")
@@ -1374,7 +1589,7 @@ export function undoTo(p, state, stepId) {
   if (i < 0) return { error: `"${stepId}" isn't a finished step; pick one of: ${state.finished.join(', ') || 'none yet'}` }
   const redo = state.finished.slice(i).reverse()
   const dropped = dropSteps(state, new Set(redo))
-  return { state: { ...dropped, current: null, status: 'idle', startedAt: null, blocked: null }, redo }
+  return { state: { ...dropped, againKept: {}, current: null, status: 'idle', startedAt: null, blocked: null }, redo }
 }
 
 // The creative's "try again" on a BLOCKED step: the block is lifted and the step gets 2 fresh retries.
@@ -1525,12 +1740,17 @@ export function rebuildFromJournal(pipelineId, lines) {
     }
     if (j.ev === 'retry') s = { ...s, retries: { ...s.retries, [j.step]: (s.retries[j.step] || 0) + 1 } }
     if (j.ev === 'gate.back') s = { ...dropSteps(s, new Set(j.dropped || [])), current: null, status: 'idle', startedAt: null, ...(j.back ? { back: j.back } : {}) }
-    if (j.ev === 'undo') s = { ...dropSteps(s, new Set(j.redo || [])), current: null, status: 'idle', startedAt: null, blocked: null }
+    if (j.ev === 'undo') s = { ...dropSteps(s, new Set(j.redo || [])), againKept: {}, current: null, status: 'idle', startedAt: null, blocked: null }
+    // (F241: a "sends" step went back to rework or build the next wave; a plan's order changed mid-stage)
+    if (j.ev === 'again' && j.step) s = applyAgain(s, { id: j.step }, new Set(j.dropped || []), j.kept || {})
+    if (j.ev === 'plan.change' && j.step && Array.isArray(j.order)) s = applyPlanChange(s, j.step, j.order, j.change || null)
     if (j.ev === 'blocked') s = { ...s, status: 'blocked', blocked: { step: j.step, why: j.why }, retries: { ...s.retries, [j.step]: MAX_RETRIES + 1 } }
     if (j.ev === 'unblock') s = unblock(s).state || s
     if (j.ev === 'pipeline.done') s = { ...s, status: 'done', current: null, startedAt: null }
     // (F216: a loop step an auto run left waiting for the creative is put back between steps)
     if (j.ev === 'loop.waiting') s = { ...s, current: null, status: 'idle', startedAt: null }
+    // (F241 core first: a step whose needs moved ahead of it in a newer pipeline, put back between steps)
+    if (j.ev === 'step.moved') s = { ...s, current: null, status: 'idle', startedAt: null }
   }
   return s
 }
@@ -1996,6 +2216,7 @@ export function handbackProblems(p, script) {
 // ("Got your S02 values: …"), then the "answer" box. Anything typed meanwhile is a note ("noted"), kept with the sketch;
 // a paste from "Copy values for Claude" counts as the values.
 export const SENDS_KEYS = ['wait', 'noted', 'got', 'answer']
+export const SENDS_MORE = ['missed']
 export function sendsProblems(p, script) {
   const out = []
   for (const s of Array.isArray(p && p.steps) ? p.steps : []) {
@@ -2007,6 +2228,12 @@ export function sendsProblems(p, script) {
     for (const k of ['noted', 'got']) { const x = l(s.sends[k]); if (!x || x.kind !== 'say') out.push(`${at}: "sends".${k} "${s.sends[k]}" must be a say line`) }
     const a = l(s.sends.answer)
     if (!a || a.kind !== 'box' || !/\{sketch\}/.test(a.box.question)) out.push(`${at}: "sends".answer "${s.sends.answer}" must be a box that names {sketch}`)
+    if (s.sends.missed !== undefined) {
+      const m = l(s.sends.missed)
+      if (!m || m.kind !== 'box' || !/\{sketch\}/.test(m.box.question)) out.push(`${at}: "sends".missed "${s.sends.missed}" must be a box that names {sketch}`)
+      // (L5: after "this missed", the box never leads with keeping it)
+      else if (/keep/i.test(String((m.box.options[0] || {}).label || ''))) out.push(`${at}: "sends".missed "${s.sends.missed}" can't lead with keeping the sketch`)
+    }
   }
   return out
 }
@@ -2048,8 +2275,29 @@ export function sentPrompt(sends, sketch, words, via = 'send') {
 }
 
 // Beside a message the creative typed while a sketch waits (not its values): kept as a note, answered in one line.
-export function waitNote(sends, sketch) {
-  return `BMUZ engine: ${sketch} is waiting for ➤ Send to Claude, and the creative typed this meanwhile. It is kept with the sketch as a note. Call ${SAY_TOOL} with {"line": "${sends.noted}", "slots": {"note": "<their note, in a few of their own words>"}}, write it as your whole reply, and end your turn: the wait goes on. (Only if they ask to move on from this sketch without values: say "${sends.answer}" for ${sketch} instead and ask its box. Something broken: the note beside this says what to do, then the wait goes on.)`
+// (F241 task 10, B010, L4–L6: a note that says the sketch missed — or asks to move on — goes to the "missed" box: no values,
+// no ➤ Send needed; never "Still waiting". missed: the engine heard a rejection in their words.)
+export function waitNote(sends, sketch, missed = false) {
+  const off = sends.missed
+    ? `If their message says ${sketch} missed the mark (off, not useful, the wrong shape, not how the game works, needs a rework) or asks to move on, don't say the note: call ${SAY_TOOL} with {"line": "${sends.missed}", "slots": {"sketch": "${sketch}"}} and ask its box. No values and no ➤ Send are needed: it ends the wait.`
+    : `Only if they ask to move on from this sketch without values: say "${sends.answer}" for ${sketch} instead and ask its box.`
+  if (missed && sends.missed) return `BMUZ engine: ${sketch} is waiting for ➤ Send to Claude, and the creative's message says it missed the mark. It is kept with the sketch as a note. ${off} (Only if you read their words as liking it after all: call ${SAY_TOOL} with {"line": "${sends.noted}", "slots": {"note": "<their note>"}} and end your turn.)`
+  return `BMUZ engine: ${sketch} is waiting for ➤ Send to Claude, and the creative typed this meanwhile. It is kept with the sketch as a note. Call ${SAY_TOOL} with {"line": "${sends.noted}", "slots": {"note": "<their note, in a few of their own words>"}}, write it as your whole reply, and end your turn: the wait goes on. (${off} Something broken: the note beside this says what to do, then the wait goes on.)`
+}
+
+// F241 task 10 (L4, L5): words that say a sketch missed the mark. The live look's: "it just isn't reflective of what I'm
+// expecting … I don't think it's useful at all", "pretty off the mark", "doesn't really represent how the game works",
+// "i expected drag and drop, not buttons". Heard, the engine leads to the rework box, and "Yes, keep these values" can't be
+// asked for that sketch.
+const MISSED = [
+  /\boff the mark\b/, /\bmiss(es|ed)? the (mark|point)\b/, /\bnot (useful|helpful|right|it)\b/, /\b(isn'?t|wasn'?t|is not|was not) (useful|helpful|right|reflective|what i|how)\b/,
+  /\bnot what i\b/, /\bnot how (the|it|i)\b/, /\bdoesn'?t (really )?(represent|reflect|match|work like|show how)\b/, /\bdon'?t (think it'?s|find it) useful\b/,
+  /\b(needs?|wants?) (a )?(full |complete |total )?re-?work\b/, /\bre-?(do|build|work) (it|this)\b/, /\bwrong (shape|idea|thing|approach)\b/,
+  /\bi expected\b.*\bnot\b/, /\bnot approving\b/, /\bdon'?t like (it|this|the design)\b/, /\buseless\b/,
+]
+export function soundsMissed(text) {
+  const t = String(text ?? '').toLowerCase().replace(/[‘’]/g, "'")
+  return MISSED.some(re => re.test(t))
 }
 
 // (headless 2026-12-05: the lines said "test 1", Haiku handed back "speed: 3, size: 2") A "sends" step's hand-back carries
@@ -2623,6 +2871,8 @@ export const DECIDED_TOOL = 'mcp__bmuz__decided'
 export const DECISION_TOOL = 'mcp__bmuz__decision'
 export const PASSING_RULE = `In passing: when the creative decides something or cuts something on the way ("ignore that mode, it doesn't work, I'm abandoning it", "the first player is random"), even outside this step's questions, it goes into the design document now: call ${DECISION_TOOL} {"decision": "what was decided, in a few words", "said": "their exact words", "cut": true when it drops a part of the game, "rule": "the Fixed rule it drops, word for word from the GDD (a cut only)", "answers": "the open question it answers, word for word from the GDD's Open Questions, if any"}, write the line it returns word for word, then carry on exactly where the step was.`
 export const REOPEN_TOOL = 'mcp__bmuz__reopen'
+// F241 task 9: the creative changes the order of work mid-stage ("let's do the look first"); journaled plan.change
+export const PLAN_TOOL = 'mcp__bmuz__plan'
 
 // What is wrong with a step's "collects" (empty = fine).
 export function collectsProblems(s, at) {
