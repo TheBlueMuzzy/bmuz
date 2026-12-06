@@ -1,14 +1,18 @@
 // Design on the script (F227 task 4; framework .planning/research/bmuz-vision/bmuz-design-doc.html, Stage 3).
 //   node design.mjs order-check <json>   (F241) the order of work: every part once, a part after the ones it needs,
-//                                        each with why, every Define risk (GDD chapter 7) settled by some part
+//                                        each with why, every Define risk (GDD chapter 7) settled by some part, and the
+//                                        core loop played first (F241 core first)
 //   node design.mjs order-save           (F241) .planning/design/ORDER.md from the order step's result (and changes)
-//   node design.mjs sketch-plan-check <json>
-//                                        (F241) each page sketch has its kind (core/feel) and rules; no feel sketch
-//                                        without a core-loop sketch
-//   node design.mjs sketch-due           (F241) this round's builds: the core loop and numbers first, feel sketches once
-//                                        the core loop is kept, a missed sketch rebuilt the way agreed; each brief
-//                                        carries what to read first and the GDD's Platform & Play
-//   node design.mjs sketch-prep          3.1: each sketch on the plan gets its page, a copy of the /sketch starter
+//   node design.mjs sketch-plan-check [core|variation] <json>
+//                                        (F241) each page sketch has its kind (core/feel) and rules; core (Design's
+//                                        opening list): the ONE core-loop page and numbers only; variation (after the
+//                                        order): feel sketches, only once the core loop is kept, never its id
+//   node design.mjs sketch-due [<play step>]
+//                                        (F241) this round's builds: the core loop and numbers first (sketch-play), the
+//                                        variation sketches in their round (variation-play), a missed sketch rebuilt the
+//                                        way agreed; each brief carries what to read first and the GDD's Platform & Play
+//   node design.mjs sketch-prep [sketches|variations]
+//                                        3.1: each sketch on the plan gets its page, a copy of the /sketch starter
 //                                        (.planning/research/sketches/S01-<name>.html) with its title and question;
 //                                        a numbers question gets a simulation file instead; the list in sketches.json
 //   node design.mjs sketches-check       the sketch flow really built them (each page changed from the starter and
@@ -203,7 +207,7 @@ export function orderText(dir, p, order, changes = []) {
   const titles = partTitles(p)
   const items = listOf(order).map(x => (x && typeof x === 'object' ? x : { part: x }))
   const risks = risksOf(G.readFileIn(dir, G.GDD) || '')
-  const lines = ['# The Order of Work', '', 'Design takes its parts in this order for this game, the riskiest first (F241). The engine keeps the hard rules (a part that needs another comes after it; nothing that is polish before the core loop is played), not the order: say so any time to change it.', '']
+  const lines = ['# The Order of Work', '', 'The core loop was played first; from what that showed, Design takes the rest of its parts in this order for this game, the riskiest first (F241). The engine keeps the hard rules (a part that needs another comes after it), not the order: say so any time to change it.', '']
   items.forEach((x, i) => lines.push(`${i + 1}. **${titles[x.part] || x.part}**: ${clean(x.why) || '(no reason given)'}`))
   lines.push(`${items.length + 1}. **The Build Plan**, then the **Blueprint Review**: always last.`, '', "## Define's risks, and where each gets settled")
   risks.forEach((r, i) => {
@@ -603,7 +607,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       approved(dir)
       console.log(`✔ ${G.GDD}: the blueprint approved (Decisions, Changes)`)
     } else {
-      throw new Error('use: node design.mjs order-check <json> | order-save | sketch-plan-check <json> | sketch-due | sketch-prep | sketches-check | send-kit <page> | sketch-keep <id> note|values <text> | sims | gdd <step> <level> [n=level] | tdd-start | plan-write | review-show | approved')
+      throw new Error('use: node design.mjs order-check <json> | order-save | sketch-plan-check [core|variation] <json> | sketch-due [<play step>] | sketch-prep [sketches|variations] | sketches-check | send-kit <page> | sketch-keep <id> note|values <text> | sims | gdd <step> <level> [n=level] | tdd-start | plan-write | review-show | approved')
     }
   } catch (err) {
     console.log(`✘ ${String(err && err.message ? err.message : err).slice(0, 300)}`)
