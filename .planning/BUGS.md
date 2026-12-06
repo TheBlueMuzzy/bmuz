@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 8 (P0 0 · P1 2 · P2 3 · P3 3)
+Open: 9 (P0 0 · P1 2 · P2 3 · P3 4)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -52,6 +52,12 @@ Steps: 1. Record a decision whose payload carries its own step field 2. Read the
 Players & Opponents can finish without writing GDD chapter 5
 Steps: 1. Design, step players (headless design-garden, .scratch/bmuz-garden-design, 2026-12-06) 2. Claude hands back chapters with only "11" · Expected: the step is refused until chapter 5 (Platform & Play, the growth chart's "worked out" level) is handed back · Actual: step.done accepted with chapters {"11"} only; chapter 5 stayed at "chosen" and the headless check "the GDD's chapters end where the growth chart says" failed (9/10). Older than F241 (the players step, its craft note and players-gdd are untouched by it) · How often: once in one headless run
 <!-- /bmuz bug:b011 -->
+
+### B012 · P3 · open · found 2026-12-06 in F243
+<!-- bmuz bug:b012 -->
+Plugin test file ends red on Claude Code 2.1.337: "the file ran to its end" lists unhandled $.fs.exists rejections
+Steps: 1. Claude Code 2.1.337 (pin is 2.1.333) 2. claude plugin test plugin at ec41d2b (before F243) · Expected: 245/245 as F242 reported · Actual: 245 pass, 1 fail — "a rejection nothing handled: environment 416, 420: $.fs.exists refused: no hooks module … loaded"; each later test that starts a session adds one (F243's 8 tests → 8 listed). Builder's reading, not proven: the session start's 1.5 s clock.after(advance) (register.tsx ~3116) fires after a test's environment is torn down. Likely the version change (the same code was green on 2.1.333) — check it when the pin moves (check:version) · How often: every run on 2.1.337
+<!-- /bmuz bug:b012 -->
 
 ## Fixed (newest first)
 ### B010 · P1 · won't fix 2026-12-06 · not a bug, withdrawn · found 2026-12-06 in Sirius Smugglers, Design · 1 of 10 · Sketches, Round 1
