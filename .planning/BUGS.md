@@ -49,10 +49,11 @@ Steps: 1. Record a decision whose payload carries its own step field 2. Read the
 <!-- /bmuz bug:b009 -->
 
 ## Fixed (newest first)
-### B010 · P1 · fixed 2026-12-06 · found 2026-12-06 in Sirius Smugglers, Design · 1 of 10 · Sketches, Round 1 · Guarded by: plugin/tests/engine.test.tsx
+### B010 · P1 · won't fix 2026-12-06 · not a bug, withdrawn · found 2026-12-06 in Sirius Smugglers, Design · 1 of 10 · Sketches, Round 1
 <!-- bmuz bug:b010 · 1d3a6dd5 -->
 Can't move on from a sketch without sending values
 Steps: 1. Design, step sketch-play, a sketch card is shown (S03, then S04) 2. The creative types that the sketch is off the mark and they won't send anything forward 3. The step's own note says: if they ask to move on without values, say design.sketch.answered and ask its box 4. Call say design.sketch.answered for that sketch · Expected: The 'Did S04 answer its question?' box is asked, so they can pick 'No, it didn't answer it' (or 'Partly') without pressing Send to Claude · Actual: The engine refuses: 'S04 waits for ➤ Send to Claude: its values come first'. The only way forward is to press Send on a sketch they reject (they did that for S03 and then picked 'Yes, keep these values' despite saying it wasn't useful) · How often: every time
+Withdrawn: Muzzy, 2026-12-05: "that's not a bug at all. if you deliver something that I don't like the design of, you need to be able to handle it… you then need to talk and think through how it should be done." The real gap (no way to talk a missed sketch through and rework it) is F241 tasks 10 and 12's rework path, tested in plugin/tests/engine.test.tsx ("F241 rework …").
 <!-- /bmuz bug:b010 -->
 
 ### B008 · P1 · fixed 2026-12-05 · found 2026-12-05 · Guarded by: plugin/tests/engine.test.tsx

@@ -180,6 +180,11 @@ test('task 9 (L8): a sketch list holds the core loop before any feel sketch; eac
   assert.match(D.sketchPlanCheck(dir, [{ ...plan[0], kind: '' }, plan[1]]).join(' '), /S01 Core loop: "kind" is "core" .* or "feel"/)
   assert.match(D.sketchPlanCheck(dir, [{ ...plan[0], rules: [] }, plan[1]]).join(' '), /S01 Core loop: "rules"/)
   assert.deepEqual(D.sketchPlanCheck(dir, []), [])
+  // (Muzzy 2026-12-05: one core-loop page, never one per question)
+  assert.match(D.sketchPlanCheck(dir, [plan[0], { ...plan[1], kind: 'core' }]).join(' '), /S01, S02 are all core-loop sketches: the core loop is ONE page/)
+  // (test runs: a sketch's test press or typed note is allowed in testAnswers)
+  assert.equal(E.testAnswersProblem({ testAnswers: { order: {}, 'send:once': 'off the mark', 'send:S05': { now: {} } } }, '1'), null)
+  assert.match(String(E.testAnswersProblem({ testAnswers: { 'send:x': 1 } }, '1')), /talk step ids/)
 })
 
 test('task 9 + 11: the first wave builds the core loop (and numbers), the feel sketches wait; each brief carries what to read and Platform & Play', () => {
@@ -238,7 +243,7 @@ test('task 11 (L2): the sketch helper\'s brief lists what to read first, Platfor
   assert.match(p, /Who plays it, and on what \(the GDD's Platform & Play\):\n- \*\*First:\*\* computer/)
   assert.match(p, /So it is played with a computer with a mouse: drag and drop, click, hover\. Build the controls for that/)
   assert.match(p, /The rules for this moment, from the GDD:\n- Barter: leave an Evidence token first/)
-  assert.match(p, /the core loop, rough: lay out the board and make one whole turn playable/)
+  assert.match(p, /the core loop, loose and playable: the whole game's loop in one page.*lay out the board; all the cards and decks; the setup deal; a starting hand; the action buttons; then one player takes several turns in a row.*Leave out card abilities firing/)
   assert.match(p, /This is a REBUILD: the last version missed\. What the creative said: not useful at all\nHow it works now, as agreed with them:\n- drag a card onto the Planet/)
   assert.doesNotMatch(p, /It must work on a phone \(touch\) and on a desktop \(mouse\)/)
 })

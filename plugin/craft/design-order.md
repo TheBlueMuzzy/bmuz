@@ -3,7 +3,7 @@ Craft note (design, step "order" — The Order of Work, F241: Muzzy 2026-12-05, 
 Design's parts are a menu, not a fixed sequence. You put them in the order that fits THIS game, riskiest first; the engine then runs Design in that order. The engine keeps only the hard rules (a part that needs another comes after it; nothing that is polish before the core loop is played): order-check refuses an order that breaks one, saying which.
 
 The parts (the "part" names you hand back):
-- sketches — Sketches: small playable pages. The first one for a game is the core loop, rough: the board laid out and one whole turn playable. Feel sketches (how one moment feels or reads) are built only once the core loop is kept.
+- sketches — Sketches: small playable pages. The first one for a game is the core loop, loose and playable, in one page: the board laid out, the cards and decks, the setup deal, a starting hand, the action buttons, several turns in a row (no card abilities or special effects yet). Feel sketches (how one moment feels or reads) are built only once the core loop is kept.
 - rules — The Rulebook: one turn talked through step by step, then outward (winning, setup, pieces, each action, edge cases).
 - content — Content & Balance: every kind of thing in the game, in tables (cards, Planets, units, numbers).
 - time — Change Over Time: what changes within a game and between games.

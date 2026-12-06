@@ -659,7 +659,7 @@ export function testAnswersProblem(cfg, testEnv) {
   if (!cfg || cfg.testAnswers === undefined) return null
   if (testEnv !== '1') return 'bmuz.json has "testAnswers", a setting for BMUZ\'s own tests only (it answers talk steps in the creative\'s place); it works only when BMUZ_TEST=1. Take it out of bmuz.json'
   const a = cfg.testAnswers
-  if (!a || typeof a !== 'object' || Array.isArray(a) || !Object.keys(a).every(k => NAME_RE.test(k))) return 'bmuz.json "testAnswers" must be an object of talk step ids, like {"direction": "..."}'
+  if (!a || typeof a !== 'object' || Array.isArray(a) || !Object.keys(a).every(k => NAME_RE.test(k) || /^send:(S\d{2,}|once)$/.test(k))) return 'bmuz.json "testAnswers" must be an object of talk step ids, like {"direction": "..."} (F241: or "send:S02" / "send:once": a sketch\'s test press, or a note typed instead)'
   return null
 }
 

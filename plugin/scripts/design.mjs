@@ -198,11 +198,14 @@ export function sketchPlanCheck(dir, plan) {
   const page = items.filter(x => !(x.numbers === true || /^(yes|true)$/i.test(clean(x.numbers))))
   for (const x of page) {
     const name = `${clean(x.id)} ${clean(x.name)}`.trim()
-    if (!KINDS.includes(clean(x.kind).toLowerCase())) out.push(`${name}: "kind" is "core" (the core loop, rough and playable: the board laid out, one whole turn) or "feel" (how one moment feels or reads)`)
+    if (!KINDS.includes(clean(x.kind).toLowerCase())) out.push(`${name}: "kind" is "core" (the core loop, loose and playable: the board, the cards, the deal, a hand, the actions, several turns) or "feel" (how one moment feels or reads)`)
     if (!listOf(x.rules).map(clean).filter(Boolean).length) out.push(`${name}: "rules" lists the GDD's rules for its moment, quoted (the helper builds from them)`)
   }
-  const core = page.some(x => clean(x.kind).toLowerCase() === 'core')
-  if (!core && !coreKept) for (const x of page.filter(x => clean(x.kind).toLowerCase() === 'feel')) out.push(`${clean(x.id)} ${clean(x.name)} is a feel sketch, and the core loop hasn't been played and approved yet: put a core-loop sketch first (the board laid out and one whole turn playable); the feel sketches are built once it's kept`)
+  const cores = page.filter(x => clean(x.kind).toLowerCase() === 'core')
+  const core = cores.length > 0
+  // (Muzzy 2026-12-05: the core loop is one playable page, never one sketch per question)
+  if (cores.length > 1) out.push(`${cores.map(x => clean(x.id)).join(', ')} are all core-loop sketches: the core loop is ONE page (the board, the cards, the deal, a hand, the actions, several turns); make the others feel sketches or fold them in`)
+  if (!core && !coreKept) for (const x of page.filter(x => clean(x.kind).toLowerCase() === 'feel')) out.push(`${clean(x.id)} ${clean(x.name)} is a feel sketch, and the core loop hasn't been played and approved yet: put a core-loop sketch first (the board, the cards, the deal, a hand, the actions, several turns); the feel sketches are built once it's kept`)
   return out
 }
 // Platform & Play, from the GDD (chapter 5), and how a sketch is played because of it.
