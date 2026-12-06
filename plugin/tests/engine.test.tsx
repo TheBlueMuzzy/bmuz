@@ -4234,3 +4234,21 @@ test('F241 core first: a project whose current step now needs a step that has no
   expect(st.current).not.toBe('plan')
   expect(st.finished).toEqual([])
 })
+
+test('F241 core first (review 3): an old state with a step added under finished work (Sirius: sketch-due under sketch-build) counts it as done at start, journaled as a wrap; the current step stays', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w } = bugWorld(on, {})
+  w.files.PIPELINE = JSON.stringify({ id: 'hello', version: 1, steps: [
+    { id: 'list', kind: 'talk', tools: ['Read'], craft: 'craft/name.md' },
+    { id: 'due', kind: 'script', needs: ['list'], run: ['node', 'due.mjs'], results: ['wave'] },
+    { id: 'build', kind: 'script', needs: ['due'], run: ['node', 'build.mjs'] },
+    { id: 'play', kind: 'talk', needs: ['build'], tools: ['Read'], craft: 'craft/review.md' },
+  ] })
+  w.files['/proj/.bmuz/state.json'] = JSON.stringify({ pipeline: 'hello', current: 'play', status: 'working', results: {}, resultsBy: {}, retries: {}, finished: ['list', 'build'], blocked: null, startedAt: 1 })
+  await start($, true)
+  expect(events(w).find((j: any) => j.ev === 'wrap')).toMatchObject({ skipped: ['due'] })
+  const st = JSON.parse(w.files['/proj/.bmuz/state.json'])
+  expect(st.current).toBe('play')
+  expect(st.finished).toContain('due')
+  expect(w.runs.some(a => a[1] === 'due.mjs')).toBe(false)
+})

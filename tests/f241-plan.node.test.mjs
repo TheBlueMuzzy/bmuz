@@ -421,3 +421,88 @@ test('core first: a project mid-Design on the old pipeline loads: a step whose n
   assert.equal(rebuilt.current, null)
   assert.equal(E.nextStep(P, rebuilt).id, 'sketches')
 })
+
+// ---- review of 9f29f0e..92d940b (main's rulings, 2026-12-06) ----
+test('review 1: the variation round has its own result keys, so a skipped round never rebuilds the kept core-loop page', () => {
+  assert.deepEqual(step('variation-due').results, ['vdue', 'vwave'])
+  assert.equal(step('variation-build').when, '{vwave}')
+  assert.equal(step('variation-build').args.plan, '{vdue}')
+  assert.equal(step('sketch-build').when, '{wave}')
+  // a core round that built (wave "yes"), then the variations list is empty: the rest of the round is skipped
+  let s = done('welcome')
+  for (const id of CORE_CHAIN) s = E.finish(s, step(id), id === 'sketch-due' ? { due: [{ id: 'S01' }], wave: 'yes' } : null)
+  s = E.finish(s, step('order'), { order: PARTS.map(part => ({ part, why: 'x' })) })
+  s = E.finish(s, step('order-save'), null)
+  s = E.finish(s, step('variations'), { plan: [], build: 'no' })
+  const skip = ['variation-prep', 'variation-due']
+  s = E.applyWrap(s, skip, E.wrapEmpties(P, s, skip))
+  assert.equal(s.results.wave, 'yes')
+  assert.equal(E.isWanted(step('variation-build'), s.results), false)
+  // and the script itself builds nothing for a round whose list said "no", the core page untouched
+  const dir = project()
+  D.sketchPrep(dir, [plan[0]], join(plugin, 'templates', 'sketch-send.html'))
+  const m0 = readFileSync(join(dir, D.MANIFEST), 'utf8')
+  writeFileSync(join(dir, '.bmuz', 'state.json'), JSON.stringify({ ...coreState('yes'), resultsBy: { ...coreState('yes').resultsBy, variations: { plan: [], build: 'no' } } }))
+  assert.deepEqual(D.sketchDue(dir, 'variation-play'), { vdue: [], vwave: 'no' })
+  assert.equal(readFileSync(join(dir, D.MANIFEST), 'utf8'), m0)
+})
+
+test('review 2: the core loop\'s play step can\'t finish without the core page answered (kept, or "no" = moved on), so the order never blocks on it', () => {
+  assert.deepEqual(step('sketch-play').done.run.slice(-2), ['core-check', '{answers}'])
+  assert.equal(step('variation-play').done, undefined)
+  const dir = project()
+  D.sketchPrep(dir, [plan[0], plan[2]], join(plugin, 'templates', 'sketch-send.html'))
+  assert.match(D.coreCheck(dir, [{ id: 'S03', answer: 'simulated' }]).join(' '), /S01 Core loop .* hasn't been answered/)
+  assert.match(D.coreCheck(dir, [{ id: 'S01', answer: 'rework', how: ['x'] }]).join(' '), /"again": true/)
+  assert.deepEqual(D.coreCheck(dir, [{ id: 'S01', answer: 'yes' }]), [])
+  assert.deepEqual(D.coreCheck(dir, [{ id: 'S01', answer: 'no' }]), [])
+  // an old list (made before core first: no kind) has no core page: nothing to check
+  const old = project()
+  D.sketchPrep(old, [{ id: 'S01', name: 'Space Force preview', question: 'q', test: 't', knobs: ['Size'] }], join(plugin, 'templates', 'sketch-send.html'))
+  assert.deepEqual(D.coreCheck(old, []), [])
+})
+
+// Sirius Smugglers' state as it was left (games/sirius-smugglers-bmuz-test, read 2026-12-06): made before the order step
+// and sketch-due existed; mid sketch-play; four sketches with no kind.
+const SIRIUS = () => ({ ...E.freshState('design'), current: 'sketch-play', status: 'working', startedAt: 1, finished: ['welcome', 'sketches', 'sketch-prep', 'sketch-build', 'sims'], resultsBy: { welcome: {}, sketches: { plan: ['Space Force preview', 'Action picker', 'Barter choice', 'Trap reveal'].map((name, i) => ({ id: `S0${i + 1}`, name, question: 'q', test: 't', numbers: false, knobs: ['Size'] })), build: 'yes' } } })
+test('review 3: an old state (Sirius Smugglers\' shape) stays where it is: the steps added under finished work count as done, sketch-play stays current, the order runs after its round', () => {
+  const s0 = SIRIUS()
+  assert.equal(E.movedBack(P, s0), null)
+  const settled = E.settleOld(P, s0)
+  assert.deepEqual(settled.skipped, ['sketch-due'])
+  let s = settled.state
+  assert.equal(s.current, 'sketch-play')
+  assert.ok(s.finished.includes('sketch-due'))
+  assert.equal(E.settleOld(P, s), null)
+  s = E.finish(s, step('sketch-play'), { answers: [{ id: 'S01', answer: 'yes' }] })
+  assert.deepEqual(firstOf(s, 3), ['sketch-play-gdd', 'order', 'order-save'])
+  // its sketches have no kind: feel, not core; the order and the core-loop check take its old round as played
+  const dir = project()
+  D.sketchPrep(dir, s0.resultsBy.sketches.plan, join(plugin, 'templates', 'sketch-send.html'))
+  writeFileSync(join(dir, '.bmuz', 'state.json'), JSON.stringify({ ...s0, finished: [...s0.finished, 'sketch-play', 'sketch-play-gdd'] }))
+  assert.equal(D.corePlayed(dir), true)
+  assert.deepEqual(D.coreCheck(dir, []), [])
+  assert.deepEqual(D.sketchDue(dir).due.map(x => x.id), [])
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, D.MANIFEST), 'utf8')).sketches.map(x => x.status), ['later', 'later', 'later', 'later'])
+})
+
+test('review 3: an old state whose order already finished never goes back into the core loop or redoes the order; the variation round never jumps into a started part', () => {
+  const order = ['sketches', 'rules', 'content', 'time', 'scope2', 'players', 'look', 'screens'].map(part => ({ part, why: 'x' }))
+  const old = { ...E.freshState('design'), current: 'flow', status: 'working', startedAt: 1, finished: ['welcome', 'order', 'order-save', 'rules-ask', 'rules-research'], resultsBy: { order: { order } } }
+  const settled = E.settleOld(P, old)
+  for (const id of CORE_CHAIN) assert.ok(settled.skipped.includes(id), id)
+  assert.equal(settled.state.current, 'flow')
+  assert.equal(E.movedBack(P, settled.state), null)
+  // the rulebook is started: it runs whole before the variation round (first in the order) starts
+  let s = E.finish(settled.state, step('flow'), null)
+  const next = firstOf(s, 6)
+  assert.deepEqual(next.slice(0, 6), ['flow-rb', 'flow-check', 'flow-check-rb', 'flow-check-gdd', 'sections', 'sections-rb'])
+  assert.ok(!firstOf(s, 60).some(id => CORE_CHAIN.includes(id) || id === 'order'))
+})
+
+test('review 4: a step put back between steps is no longer blocked', () => {
+  const s = { ...E.freshState('design'), current: 'order', status: 'blocked', blocked: { step: 'order', why: 'x' }, finished: ['welcome'] }
+  const m = E.movedBack(P, s)
+  assert.equal(m.blocked, null)
+  assert.equal(m.status, 'idle')
+})
