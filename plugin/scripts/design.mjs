@@ -165,13 +165,13 @@ export function orderText(dir, p, order, changes = []) {
     lines.push(`- ${r} → ${where.join(', ') || 'not settled yet'}`)
   })
   if (!risks.length) lines.push('- none listed')
-  if (changes.length) lines.push('', '## Changes', ...changes.map(c => `- ${c}`))
+  // (the plan changes the engine journaled: { day, from, to, why, said })
+  const changeLine = c => (c && typeof c === 'object' ? `${clean(c.day)} · ${listOf(c.to).map(x => titles[x] || x).join(' → ')}${clean(c.why) ? `: ${clean(c.why)}` : ''}${clean(c.said) ? ` (you said: "${clean(c.said)}")` : ''}` : clean(c))
+  if (listOf(changes).length) lines.push('', '## Changes', ...listOf(changes).map(c => `- ${changeLine(c)}`))
   return lines.join('\n') + '\n'
 }
 export function orderSave(dir, order, changes = [], p = PIPELINE()) {
-  const old = G.readFileIn(dir, ORDER_MD) || ''
-  const kept = (old.split('## Changes')[1] || '').split('\n').map(l => l.trim()).filter(l => l.startsWith('- ')).map(l => l.slice(2))
-  const md = orderText(dir, p, order, [...kept, ...changes])
+  const md = orderText(dir, p, order, changes)
   write(dir, ORDER_MD, md)
   return md
 }
@@ -483,7 +483,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       if (p.length) { console.log(`✘ ${p.join('; ')}`); process.exit(1) }
       console.log(mode === 'order-check' ? '✔ the order keeps the hard rules, and every risk is settled by a part' : '✔ the sketch list is ready to build')
     } else if (mode === 'order-save') {
-      orderSave(dir, listOf(resultOf(state, 'order').order))
+      orderSave(dir, listOf(resultOf(state, 'order').order), listOf(resultOf(state, 'order').changes))
       G.writePage(dir)
       console.log(`✔ ${ORDER_MD}`)
     } else if (mode === 'sketch-due') {

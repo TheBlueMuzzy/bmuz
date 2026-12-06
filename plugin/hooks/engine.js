@@ -401,7 +401,7 @@ export function orderProblems(p, order) {
 
 // A plan change mid-stage (the creative's "let's do the look first"): the parts already started keep their places at the
 // front, in the order they ran; the rest follow as asked. The plan step's result keeps each part's "why". Returns the state.
-export function applyPlanChange(state, orderStepId, order) {
+export function applyPlanChange(state, orderStepId, order, change = null) {
   const r = (state.resultsBy || {})[orderStepId] || {}
   const old = Array.isArray(r.order) ? r.order : []
   const items = order.map(x => {
@@ -409,7 +409,8 @@ export function applyPlanChange(state, orderStepId, order) {
     const was = old.find(y => (y && typeof y === 'object' ? y.part : y) === part)
     return x && typeof x === 'object' ? { ...(was && typeof was === 'object' ? was : {}), ...x } : was || { part }
   })
-  const resultsBy = { ...(state.resultsBy || {}), [orderStepId]: { ...r, order: items } }
+  const changes = change ? [...(Array.isArray(r.changes) ? r.changes : []), change] : r.changes
+  const resultsBy = { ...(state.resultsBy || {}), [orderStepId]: { ...r, order: items, ...(changes ? { changes } : {}) } }
   return { ...state, resultsBy, results: { ...(state.results || {}), order: items } }
 }
 
@@ -1322,6 +1323,8 @@ export function judgeTool(p, state, call, opts = {}) {
   if (call.tool === IDEA_TOOL && !call.agentId) return { allow: true }
   // F234: "already decided" and "reopen" are step-ins too (the motor checks what each may touch)
   if ((call.tool === DECIDED_TOOL || call.tool === REOPEN_TOOL) && !call.agentId) return { allow: true }
+  // F241 task 9: so is a change to the order of work (the motor checks it keeps the hard rules)
+  if (call.tool === PLAN_TOOL && !call.agentId) return { allow: true }
   // F235 task 5: so is a decision or a cut said in passing (written into the GDD by the motor through gdd.mjs)
   if (call.tool === DECISION_TOOL && !call.agentId) return { allow: true }
   // F229: a research flow's helper may run the source check's own link test (check-sources.mjs --dead '<url>' …), the
@@ -1693,7 +1696,7 @@ export function rebuildFromJournal(pipelineId, lines) {
     if (j.ev === 'undo') s = { ...dropSteps(s, new Set(j.redo || [])), againKept: {}, current: null, status: 'idle', startedAt: null, blocked: null }
     // (F241: a "sends" step went back to rework or build the next wave; a plan's order changed mid-stage)
     if (j.ev === 'again' && j.step) s = applyAgain(s, { id: j.step }, new Set(j.dropped || []), j.kept || {})
-    if (j.ev === 'plan.change' && j.step && Array.isArray(j.order)) s = applyPlanChange(s, j.step, j.order)
+    if (j.ev === 'plan.change' && j.step && Array.isArray(j.order)) s = applyPlanChange(s, j.step, j.order, j.change || null)
     if (j.ev === 'blocked') s = { ...s, status: 'blocked', blocked: { step: j.step, why: j.why }, retries: { ...s.retries, [j.step]: MAX_RETRIES + 1 } }
     if (j.ev === 'unblock') s = unblock(s).state || s
     if (j.ev === 'pipeline.done') s = { ...s, status: 'done', current: null, startedAt: null }
@@ -2819,6 +2822,8 @@ export const DECIDED_TOOL = 'mcp__bmuz__decided'
 export const DECISION_TOOL = 'mcp__bmuz__decision'
 export const PASSING_RULE = `In passing: when the creative decides something or cuts something on the way ("ignore that mode, it doesn't work, I'm abandoning it", "the first player is random"), even outside this step's questions, it goes into the design document now: call ${DECISION_TOOL} {"decision": "what was decided, in a few words", "said": "their exact words", "cut": true when it drops a part of the game, "rule": "the Fixed rule it drops, word for word from the GDD (a cut only)", "answers": "the open question it answers, word for word from the GDD's Open Questions, if any"}, write the line it returns word for word, then carry on exactly where the step was.`
 export const REOPEN_TOOL = 'mcp__bmuz__reopen'
+// F241 task 9: the creative changes the order of work mid-stage ("let's do the look first"); journaled plan.change
+export const PLAN_TOOL = 'mcp__bmuz__plan'
 
 // What is wrong with a step's "collects" (empty = fine).
 export function collectsProblems(s, at) {

@@ -762,8 +762,8 @@ async function registerAll($: any) {
   })
   await $.tool.register({
     name: 'bug',
-    description: `BMUZ engine: the creative stepped in with something broken. Report it as a bug (written to .planning/BUGS.md): {"title": "a few words", "level": "P0".."P3", "steps": ["..."], "expected": "...", "actual": "...", "often": "every time / once / not sure"} (${E.BUG_LEVELS}). Add "now": "P0" | "blocks" | "quick" only for a P0, a bug that blocks the current step, or a minutes-long fix in code being changed right now. Add "engine": true when it is BMUZ's own bug, not the game's: a step that breaks, a missing question box, a page or link that won't open, BMUZ's own words or chart (in Ideate and Define every bug is BMUZ's: there is no game code yet); it goes on BMUZ's own bug list and is never fixed in the game's folder. {"ask": true} first hands you the one question box (how often), if that is essential and missing. Returns the line to say word for word and what to do next.`,
-    inputSchema: { type: 'object', properties: { title: { type: 'string' }, level: { type: 'string' }, steps: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, expected: { type: 'string' }, actual: { type: 'string' }, often: { type: 'string' }, evidence: { type: 'string' }, now: { type: 'string' }, ask: { type: 'boolean' }, engine: { type: 'boolean' } } },
+    description: `BMUZ engine: the creative stepped in with something broken. Report it as a bug (written to .planning/BUGS.md): {"title": "a few words", "level": "P0".."P3", "steps": ["..."], "expected": "...", "actual": "...", "often": "every time / once / not sure"} (${E.BUG_LEVELS}). Add "now": "P0" | "blocks" | "quick" only for a P0, a bug that blocks the current step, or a minutes-long fix in code being changed right now. Add "engine": true when it is BMUZ's own bug, not the game's: a step that breaks, a missing question box, a page or link that won't open, BMUZ's own words or chart (in Ideate and Define every bug is BMUZ's: there is no game code yet); it goes on BMUZ's own bug list and is never fixed in the game's folder, and it needs "failed": what BMUZ couldn't do, in a few plain words ("take a 'rework it' answer"; the creative's feedback is never the bug). {"ask": true} first hands you the one question box (how often), if that is essential and missing. Returns the line to say word for word and what to do next.`,
+    inputSchema: { type: 'object', properties: { title: { type: 'string' }, level: { type: 'string' }, steps: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, expected: { type: 'string' }, actual: { type: 'string' }, often: { type: 'string' }, evidence: { type: 'string' }, now: { type: 'string' }, ask: { type: 'boolean' }, engine: { type: 'boolean' }, failed: { type: 'string' } } },
     isDeferred: false,
   })
   await $.tool.register({
@@ -788,6 +788,12 @@ async function registerAll($: any) {
     name: 'decision',
     description: 'BMUZ engine (any step): the creative decided or cut something in passing, even outside the step\'s questions ("ignore that mode, I\'m abandoning it"). It goes into the design document now: {"decision": "what was decided, in a few words", "said": "their exact words", "cut": true when it drops a part of the game (it goes on Won\'t and Decisions), "rule": "the Fixed rule it drops, word for word from the GDD (it is struck)", "answers": "the open question it answers, word for word (it leaves Open Questions)"}. Returns the line to say word for word.',
     inputSchema: { type: 'object', properties: { decision: { type: 'string' }, said: { type: 'string' }, cut: { type: 'boolean' }, rule: { type: 'string' }, answers: { type: 'string' } }, required: ['decision'] },
+    isDeferred: false,
+  })
+  await $.tool.register({
+    name: 'plan',
+    description: 'BMUZ engine (a stage with an order of work: Design): the creative wants the order of the parts changed ("let\'s do the look first", "online play worries me most"). Weigh it honestly, then give the whole new order, every part once, with why and their words: {"order": ["rules", "players", "sketches", …], "why": "…", "said": "their exact words"}. Parts already started stay first, and a part that needs another still comes after it. Returns the line to say word for word.',
+    inputSchema: { type: 'object', properties: { order: { type: 'array', items: { type: 'string' } }, why: { type: 'string' }, said: { type: 'string' } }, required: ['order'] },
     isDeferred: false,
   })
   await $.tool.register({
@@ -1557,9 +1563,12 @@ async function handOff($: any, step: any, card: any, questions: any[]) {
 async function stepDone($: any, e: any) {
   const step = E.stepById(ctx.pipeline, ctx.state.current)
   // ("wrap": the creative chose to wrap up; it is an instruction to the engine, not a result)
-  const { asks, card, wrap, ...result } = e.result && typeof e.result === 'object' ? e.result : ({} as any)
+  const { asks, card, wrap, again, ...fresh } = e.result && typeof e.result === 'object' ? e.result : ({} as any)
   // (F241: a "sends" step's values are the ones really sent, kept by the engine, never Claude's own words for them)
-  if (step && step.sends && Array.isArray(result.answers)) result.answers = E.ownValues(result.answers, ctx.state.sketchValues || {})
+  if (step && step.sends && Array.isArray(fresh.answers)) fresh.answers = E.ownValues(fresh.answers, ctx.state.sketchValues || {})
+  // F241 task 10: what this step handed back in earlier rounds ("again") is merged with this one
+  const result = E.mergeAgain(ctx.state.againKept && ctx.state.againKept[step.id], fresh)
+  if (again === true) return againTo($, step, result)
   await addQuestions($, step.id, asks)
   // A hand-off step without a good card is not done, the same as a failed done-check (retries, then BLOCKED).
   // The lists are read before anything is settled, so a damaged one refuses the call with nothing half done.
@@ -1588,6 +1597,60 @@ async function stepDone($: any, e: any) {
     return { result: `Not done: ${verdict.why}. Fix it and call ${E.ENGINE_TOOL} again (retry ${ctx.state.retries[step.id]} of ${E.retriesOf(step)}).` }
   }
   return { result: `BLOCKED: ${verdict.why}. Stop and tell the creative in one line.` }
+}
+
+// F241 task 9: the order of work changed mid-stage (a step-in, like a decision said in passing): checked against the hard
+// rules, journaled (plan.change, with what it was and why), the saved order written again by the script steps that wrote it
+// (Design's order-save), and the step carries on where it was. The next part to start follows the new order.
+async function planTool($: any, e: any) {
+  const o = ctx.pipeline.steps.find((s: any) => Array.isArray(s.orders))
+  if (!o) return { deny: 'BMUZ engine: this stage has no order of work to change.' }
+  if (!ctx.state.finished.includes(o.id)) return { deny: `BMUZ engine: the order isn't set yet: it is set at "${o.title || o.id}".` }
+  const order = (Array.isArray(e.order) ? e.order : []).map((x: any) => String(x ?? '').trim())
+  const problems = E.planChangeProblems(ctx.pipeline, ctx.state, order)
+  if (problems.length) return { deny: `BMUZ engine: that order can't be used: ${problems.join('; ')}. Tell the creative why in one plain line, or give an order that keeps it.` }
+  stepInTurn = true
+  const from = E.planOrder(ctx.pipeline, ctx.state) || []
+  const day = new Date(await $.clock.now()).toISOString().slice(0, 10)
+  const change = { day, from, to: order, why: String(e.why ?? '').trim(), said: String(e.said ?? '').trim() }
+  ctx.state = E.applyPlanChange(ctx.state, o.id, order, change)
+  await journal($, { ev: 'plan.change', step: o.id, order, change, during: ctx.state.current ?? null })
+  await save($)
+  // (the saved order, written again: the script steps that need the plan step and have run)
+  for (const s of ctx.pipeline.steps.filter((x: any) => x.kind === 'script' && (x.needs || []).includes(o.id) && ctx.state.finished.includes(x.id))) {
+    try {
+      const ran: any = await $.process.run(E.fillDeep(s.run, vars()), { cwd: ctx.dir, timeoutMs: 60000 })
+      await journal($, { ev: 'plan.saved', step: s.id, ok: ran?.exitCode === 0, said: String(ran?.stdout ?? '').trim().slice(0, 200) })
+    } catch (err) {
+      await journal($, { ev: 'plan.saved', step: s.id, ok: false, said: String(err).slice(0, 200) })
+    }
+  }
+  const title = (part: string) => (ctx.pipeline.steps.find((s: any) => s.part === part && s.title) || {}).title || part
+  const words = order.map(title).join(' → ')
+  const lineId = `${ctx.pipeline.id}.order.changed`
+  const line = ctx.script.lines[lineId] ? E.renderLine(ctx.script, lineId, { order: words }) : { id: lineId, text: `New order of work: ${words}.` }
+  if ((line as any).error) return { deny: `BMUZ engine: ${(line as any).error}` }
+  await journal($, { ev: 'line', step: ctx.state.current ?? null, line: line.id, kind: 'say', text: line.text })
+  const sid = ctx.state.current || ''
+  if (turnSaid.step !== sid) turnSaid = { step: sid, lines: [] }
+  turnSaid.lines.push({ id: line.id, text: line.text, ...(e.tool_use_id ? { at: String(e.tool_use_id) } : {}) })
+  return { result: JSON.stringify({ say: line.text, then: `Write exactly the "say" text now, as text in your reply. Then ${carryOnWords('the new order')}` }) }
+}
+
+// F241 task 10 (B010): a "sends" step's way back — a sketch reworked the way agreed, or the feel sketches' wave once the core
+// loop is kept. Its againTo and every step after it run again (their files are theirs to write again); its result so far is
+// kept and merged with the next round's. Refused without a reason in its answers (it would only show the same again).
+async function againTo($: any, step: any, result: any) {
+  const why = E.againProblem(step, result)
+  if (why) return { deny: `BMUZ engine: ${why}.` }
+  if (ctx.state.sketchWait) return { deny: `BMUZ engine: ${ctx.state.sketchWait.sketch} still waits for ➤ Send to Claude; answer it (or ask "${step.sends.missed || step.sends.answer}") before going back to build again.` }
+  const drop = E.againDrop(ctx.pipeline, step)
+  const dropped = ctx.state.finished.filter((id: string) => drop.has(id))
+  ctx.state = E.applyAgain(ctx.state, step, drop, result)
+  await journal($, { ev: 'again', step: step.id, to: step.againTo, dropped: [...drop], kept: result, rework: (result.answers || []).filter((a: any) => a && /^rework\b/i.test(String(a.answer || ''))).map((a: any) => a.id) })
+  await save($)
+  pending = 'advance'
+  return { result: `Recorded: back to "${step.againTo}" (${dropped.length} step${dropped.length === 1 ? '' : 's'} run again), then this step shows what was built. End your turn now; the BMUZ engine starts it itself.` }
 }
 
 // The creative's "go back to before <step>": puts back each later step's checkpoint, newest first,
@@ -1709,8 +1772,16 @@ async function sayTool($: any, e: any) {
     // (review 4: one sketch waits at a time — the next card waits for this one's values)
     if (waiting && waiting.sketch !== named && !waiting.got) return deny(`BMUZ engine: ${waiting.sketch} still waits for ➤ Send to Claude: its values come before the next sketch. Nothing to say now: end your turn.`)
   }
+  // F241 task 10 (B010, L4–L6): the "missed" box needs no values and no ➤ Send — for the sketch that waits, or one already
+  // answered ("No, it didn't answer it"); never while another sketch waits
+  if (sends && sends.missed && ids.includes(sends.missed)) {
+    if (!/^S\d{2,}$/.test(named)) return deny(`BMUZ engine: "${sends.missed}" needs "sketch" in "slots": the sketch's id, like "S02".`)
+    if (waiting && waiting.sketch !== named && !waiting.got) return deny(`BMUZ engine: ${waiting.sketch} is the sketch that waits; "${sends.missed}" is for it (or for one already answered).`)
+  }
   if (sends && ids.includes(sends.answer)) {
     if (!waiting || waiting.sketch !== named) return deny(`BMUZ engine: "${sends.answer}" is asked for the sketch that waits${waiting ? ` (${waiting.sketch})` : ', and none does: say its card first'}.`)
+    // (L5: after their note that it missed, the box that leads with "Yes, keep these values" isn't asked)
+    if (waiting.missed && sends.missed) return deny(`BMUZ engine: the creative said ${waiting.sketch} missed the mark, so "${sends.answer}" (it leads with keeping it) isn't asked. Say "${sends.missed}" for ${waiting.sketch} and ask its box: no values are needed.`)
     if (!waiting.got) return deny(`BMUZ engine: ${waiting.sketch} waits for ➤ Send to Claude: its values come first (the engine's own message brings them when the creative presses it; a paste of the copied values counts too). Nothing to ask now: end your turn.`)
     // (headless 2026-12-05: Haiku went from the values straight to the box) the values are said before "Did it answer?"
     if (!waiting.gotSaid && !ids.includes(sends.got)) return deny(`BMUZ engine: say "${sends.got}" first (with {"sketch": "${waiting.sketch}"}): the creative sees the values BMUZ got before "Did it answer?".`)
@@ -1817,6 +1888,12 @@ async function sayTool($: any, e: any) {
     await writeWaitFile($, '')
     await journal($, { ev: 'sketch.answer', step: step.id, sketch: waiting.sketch, got: !!waiting.got, notes: waiting.notes.length })
   }
+  // (F241 task 10: "missed" asked: the wait is over too, with or without values)
+  if (sends && sends.missed && waiting && ids.includes(sends.missed) && waiting.sketch === named) {
+    ctx.state = { ...ctx.state, sketchWait: null }
+    await writeWaitFile($, '')
+    await journal($, { ev: 'sketch.missed', step: step.id, sketch: waiting.sketch, got: !!waiting.got, notes: waiting.notes.length })
+  }
   // (each box handed out gets a number, so the same box can be asked twice: Scope's "[idea]: …?" per idea)
   let n = (ctx.state.boxes || []).reduce((m: number, b: any) => Math.max(m, b.n || 0), 0)
   if (boxes.length) {
@@ -1904,7 +1981,8 @@ async function fileSlots($: any, step: any, ids: string[], slots: any) {
       await journal($, { ev: 'send.kit', step: step.id, file: rel, ok: false, said: String(err).slice(0, 200) })
     }
   }
-  const key = `${step.id}#${ctx.state.retries[step.id] || 0}#${rel}`
+  // (F241 task 12, L1: the page opens before its card every time it is new to them — a rebuilt sketch is opened again)
+  const key = `${step.id}#${ctx.state.retries[step.id] || 0}#${rel}#${E.textSha((await readText($, `${ctx.dir}/${rel}`)) ?? '')}`
   const test = ctx.auto ? (await envValue($, 'BMUZ_TEST')) === '1' : false
   if (!filesOpened.has(key) && (!ctx.auto || test)) {
     filesOpened.set(key, false)
@@ -1968,6 +2046,10 @@ async function bugTool($: any, e: any) {
   const report = { title: e.title, level: typeof e.level === 'string' ? e.level.trim().toUpperCase() : e.level, steps: e.steps, expected: e.expected, actual: e.actual, often: e.often, evidence: e.evidence, now: e.now }
   // F235 task 1 (finding 13): BMUZ's own bug goes on BMUZ's list, never the game's, and is never fixed in the game's folder
   const engine = E.isEngineBug(ctx.pipeline.id, e.engine)
+  // (F241 task 12, L7: BMUZ's own bug line names what BMUZ failed to do — "it couldn't take a 'rework it' answer" — so the
+  // creative never reads their own feedback as the bug)
+  const failed = String(e.failed ?? '').replace(/\s+/g, ' ').trim().replace(/^(bmuz |it )?(couldn'?t|could not|can'?t|cannot|failed to) /i, '').replace(/[.]+$/, '')
+  if (engine && !failed) return { deny: `BMUZ engine: BMUZ's own bug says what BMUZ failed to do: add "failed": "<what BMUZ couldn't do, in a few plain words, like: take a 'rework it' answer>" (never the creative's feedback as the bug).` }
   let now = !engine && E.isFixNow(report)
   // A fix run already going on takes a new bug in order; a running helper can't be stopped for it.
   if (now && ctx.side) now = false
@@ -1982,7 +2064,7 @@ async function bugTool($: any, e: any) {
   }
   const sprint = engine ? '' : E.sprintFeature((await readText($, `${ctx.dir}/.planning/SPRINT.md`)) ?? '')
   const when = engine ? '' : ctx.side ? `after ${ctx.side.bug}` : E.bugWhen(ctx.pipeline, ctx.state, sprint)
-  const line = E.renderLine(ctx.script, engine ? 'bug.engine' : now ? 'bug.now' : 'bug.logged', { bug: ran.bug, when })
+  const line = E.renderLine(ctx.script, engine ? 'bug.engine' : now ? 'bug.now' : 'bug.logged', { bug: ran.bug, when, ...(engine ? { failed } : {}) })
   if (line.error) return { deny: `BMUZ engine: ${line.error}` }
   await journal($, { ev: 'bug', id: ran.id, level: report.level, now, step: ctx.state.current ?? null, place: where, commit: ran.commit ?? null, ...(engine ? { engine: true } : {}) })
   await journal($, { ev: 'line', step: ctx.state.current ?? null, line: line.id, kind: 'say', text: line.text })
@@ -2728,6 +2810,7 @@ export const register: Register = on => {
     if (call.tool === E.DECIDED_TOOL) return decidedTool($, e)
     if (call.tool === E.DECISION_TOOL) return decisionTool($, e)
     if (call.tool === E.REOPEN_TOOL) return reopenTool($, e)
+    if (call.tool === E.PLAN_TOOL) return planTool($, e)
     if (call.tool === E.RESEARCH_TOOL) return researchTool($, e)
     if (call.tool === E.RUN_TOOL) return runTool($, e)
     // F229: the creative's research flow, launched: its name and args are the engine's, whatever Claude sent
@@ -3041,14 +3124,17 @@ export const register: Register = on => {
       await journal($, { ev: 'sketch.sent', step: sw.step, sketch: pasted.sketch, via: 'paste', waiting: sw.sketch, kept })
       return next({ ...(e as any), context: [...((e as any).context ?? []), E.otherSketchNote(pasted.sketch, sw.sketch, kept), ...brokenHint] })
     }
-    if (sw && swStep && swStep.sends && !sw.got) {
+    // (F241 task 10, B010 / L4–L6: a note that says the sketch missed — before or after its values — is marked, so "Yes,
+    // keep these values" can't be asked for it, and the engine's note leads to the "missed" box: no values needed)
+    const missedNote = !!(sw && swStep && swStep.sends && swStep.sends.missed && E.soundsMissed(text))
+    if (sw && swStep && swStep.sends && (!sw.got || missedNote)) {
       await journal($, { ev: 'answer', step: sw.step, via: 'chat', text: text.slice(0, 6000) })
       const note = text.trim().slice(0, 2000)
-      ctx.state = { ...ctx.state, sketchWait: { ...sw, notes: [...(sw.notes || []), note] } }
+      ctx.state = { ...ctx.state, sketchWait: { ...sw, notes: [...(sw.notes || []), note], ...(missedNote ? { missed: true } : {}) } }
       await save($)
-      await journal($, { ev: 'sketch.note', step: sw.step, sketch: sw.sketch, note })
+      await journal($, { ev: 'sketch.note', step: sw.step, sketch: sw.sketch, note, ...(missedNote ? { missed: true } : {}) })
       await keepWithSketch($, sw.sketch, 'note', note)
-      return next({ ...(e as any), context: [...((e as any).context ?? []), E.waitNote(swStep.sends, sw.sketch), ...brokenHint] })
+      return next({ ...(e as any), context: [...((e as any).context ?? []), E.waitNote(swStep.sends, sw.sketch, missedNote), ...brokenHint] })
     }
     if (openAsk && !/^\s*bmuz\b/i.test(text)) {
       await journal($, { ev: 'answer', step: openAsk.step, line: openAsk.line, via: 'typed', text })

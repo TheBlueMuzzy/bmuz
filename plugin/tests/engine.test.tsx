@@ -3338,14 +3338,14 @@ test('F235 task 1: words typed in the chat at an open gate (box closed) go back 
 test('F235 task 1 (finding 13): BMUZ\'s own bug ("engine": true) goes on BMUZ\'s list, never the game\'s: its own line, and never a fix run, even when it blocks', async ($, on) => {
   mock.clock(on, { now: 1000 })
   const { w, prompts } = bugWorld(on, { current: 'name', status: 'working' })
-  w.files.SCRIPT = w.files.SCRIPT + NL + "## bug.engine · say · added" + NL + "That's a bug in BMUZ itself, not in your game: {bug}. It's on BMUZ's own bug list now and gets fixed there, so we carry on." + NL
+  w.files.SCRIPT = w.files.SCRIPT + NL + "## bug.engine · say · added" + NL + "That one's on BMUZ: it couldn't {failed}. It's logged as {bug} on BMUZ's own bug list and gets fixed there, so we carry on." + NL
   await start($, true)
   await $.prompt.submit({ text: 'bmuz go' } as any)
   await turn($, 't-go')
-  const r: any = await $.tool.call({ ...REPORT, title: 'Lock gate ignores lock it', level: 'P1', now: 'blocks', engine: true } as any)
+  const r: any = await $.tool.call({ ...REPORT, title: 'Lock gate ignores lock it', level: 'P1', now: 'blocks', engine: true, failed: 'take a "lock it" answer' } as any)
   expect(refused(r)).toBe(false)
   const out = JSON.parse(String(r.result))
-  expect(out.say).toBe(`That's a bug in BMUZ itself, not in your game: ${B004}. It's on BMUZ's own bug list now and gets fixed there, so we carry on.`)
+  expect(out.say).toBe(`That one's on BMUZ: it couldn't take a "lock it" answer. It's logged as ${B004} on BMUZ's own bug list and gets fixed there, so we carry on.`) // (F241 task 12, L7)
   const add = w.runs.find(a => /bugs[.]mjs$/.test(a[1]) && a[2] === 'add')
   expect(JSON.parse(String(add?.[3])).engine).toBe(true)
   expect(events(w).find((j: any) => j.ev === 'bug')).toMatchObject({ now: false, engine: true })
@@ -4091,4 +4091,131 @@ test('F241: the step\'s hand-back carries the values really sent, whatever Claud
   await s.press('SENT {"sketch":"S02","values":{"now":{"Speed":4},"presets":[]}}')
   await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no', answers: [{ id: 'S02', answer: 'yes', values: 'speed: 3, size: 2' }] } } as any)
   expect(events(s.w).find((j: any) => j.ev === 'step.done').result.answers).toEqual([{ id: 'S02', answer: 'yes', values: 'Speed 4' }])
+})
+
+// ---- F241 tasks 9–12 (Muzzy 2026-12-05 ~22:00, live look L1–L8): rework, the order of work, the page first, the bug line ----
+const REWORK_SCRIPT = [
+  '## design.sketch.missed · box · added', '? {sketch} missed the mark. What next?', 'header: Missed', "- Rework it — I'll say how I'd rebuild it first, from the GDD and your notes", '- Move on — no values needed; it goes back to Open Questions', '- Something to add — next, type it', '',
+  '## design.sketch.rework · say · added', "Here's how I'd rebuild {sketch}, from the GDD and what you said:", '{how}', '',
+  '## design.sketch.rework.ok · box · added', '? Rebuild {sketch} this way?', 'header: Rebuild', '- Yes, rebuild it', '- Change it — next, tell me what', '- Move on — no rebuild; it goes back to Open Questions', '',
+].join(String.fromCharCode(10))
+// The send world with a way back: "prep" (a script, the build) before "ask", which can go back to it.
+function reworkWorld(on: any) {
+  const s = sendWorld(on)
+  s.w.files.SCRIPT = s.w.files.SCRIPT + String.fromCharCode(10) + REWORK_SCRIPT
+  const p = JSON.parse(s.w.files.PIPELINE)
+  p.steps.unshift({ id: 'prep', kind: 'script', run: ['node', 'prep.mjs'], writes: ['built.txt'] })
+  p.steps[1] = { ...p.steps[1], needs: ['prep'], lines: [...p.steps[1].lines, 'design.sketch.missed', 'design.sketch.rework', 'design.sketch.rework.ok'], sends: { ...p.steps[1].sends, missed: 'design.sketch.missed' }, againTo: 'prep' }
+  s.w.files.PIPELINE = JSON.stringify(p)
+  s.w.files['/proj/.bmuz/state.json'] = JSON.stringify({ pipeline: 'hello', current: 'ask', status: 'working', results: {}, resultsBy: { prep: {} }, retries: {}, finished: ['prep'], blocked: null, startedAt: 1 })
+  return s
+}
+const MISSED_NOTE = "it just isn't reflective of what I'm expecting the experience to be like, so I don't think it's useful at all"
+
+test('F241 rework (B010, L4): a note that says the sketch missed leads to the "missed" box, never "Still waiting"; that box needs no values and ends the wait', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = reworkWorld(on)
+  await start($, true)
+  const r: any = await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  await $.turn.complete({ answer: said(r).say, durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  await $.prompt.submit({ text: MISSED_NOTE } as any)
+  expect(s.prompts[s.prompts.length - 1]).toMatch(/S02 is waiting for ➤ Send to Claude, and the creative's message says it missed the mark\..*"line": "design\.sketch\.missed", "slots": \{"sketch": "S02"\}.*No values and no ➤ Send are needed/)
+  expect(events(s.w).find((j: any) => j.ev === 'sketch.note')).toMatchObject({ sketch: 'S02', missed: true })
+  const box: any = await $.tool.call({ tool: SAY, line: 'design.sketch.missed', slots: { sketch: 'S02' } } as any)
+  expect(refused(box)).toBe(false)
+  expect(boxOf(box).question).toBe('S02 missed the mark. What next?')
+  expect(boxOf(box).options.map((o: any) => o.label)).toEqual(['Rework it', 'Move on', 'Something to add'])
+  // the wait is over: no values, no press
+  expect(JSON.parse(s.w.files['/proj/.bmuz/state.json']).sketchWait).toBeNull()
+  expect(JSON.parse(s.w.files['/proj/.bmuz/send-wait.json'])).toEqual({})
+  expect(events(s.w).find((j: any) => j.ev === 'sketch.missed')).toMatchObject({ sketch: 'S02', got: false, notes: 1 })
+})
+
+test('F241 rework (L5): after a note that says it missed, "Did it answer?" (which leads with "Yes, keep these values") is refused, even with values in', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = reworkWorld(on)
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  await $.prompt.submit({ text: 'This is pretty off the mark as well' } as any)
+  await s.press('SENT {"sketch":"S02","values":{"now":{"Speed":1},"presets":[]}}')
+  await $.tool.call({ tool: SAY, line: 'design.sketch.got', slots: { sketch: 'S02' } } as any)
+  const box: any = await $.tool.call({ tool: SAY, line: 'design.sketch.answered', slots: { sketch: 'S02' } } as any)
+  expect(refused(box)).toBe(true)
+  expect(why(box)).toMatch(/said S02 missed the mark, so "design\.sketch\.answered" .* isn't asked\. Say "design\.sketch\.missed"/)
+  expect(refused(await $.tool.call({ tool: SAY, line: 'design.sketch.missed', slots: { sketch: 'S02' } } as any))).toBe(false)
+  // an ordinary note never blocks it
+  expect(E.soundsMissed('the X looks too thin')).toBe(false)
+})
+
+test('F241 rework (B010, L6): "again" goes back to the build with the rework agreed, keeps the answers so far, and the rebuilt page opens again before its card (L1)', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const s = reworkWorld(on)
+  await start($, true)
+  const card: any = await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  await $.turn.complete({ answer: said(card).say, durationMs: 1, isAborted: false, turnId: 't0', reason: 'answer' } as any)
+  await $.prompt.submit({ text: MISSED_NOTE } as any)
+  await $.tool.call({ tool: SAY, line: 'design.sketch.missed', slots: { sketch: 'S02' } } as any)
+  const how: any = await $.tool.call({ tool: SAY, line: 'design.sketch.rework', slots: { sketch: 'S02', how: ['drag a card onto the Planet', 'no Next button'] } } as any)
+  expect(said(how).say).toBe("Here's how I'd rebuild S02, from the GDD and what you said:\n· drag a card onto the Planet\n· no Next button")
+  // "again" with no reason in its answers is refused (it would only show the same again)
+  const none: any = await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no', answers: [{ id: 'S02', answer: 'no' }], again: true } } as any)
+  expect(refused(none)).toBe(true)
+  expect(why(none)).toMatch(/Neither is in "answers"/)
+  const back: any = await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no', answers: [{ id: 'S02', answer: 'rework', how: ['drag a card onto the Planet'] }], again: true } } as any)
+  expect(refused(back)).toBe(false)
+  expect(String(back.result)).toMatch(/back to "prep"/)
+  expect(events(s.w).find((j: any) => j.ev === 'again')).toMatchObject({ step: 'ask', to: 'prep', rework: ['S02'] })
+  let st = JSON.parse(s.w.files['/proj/.bmuz/state.json'])
+  expect(st.finished).toEqual([])
+  expect(st.againKept.ask.answers).toEqual([{ id: 'S02', answer: 'rework', how: ['drag a card onto the Planet'], values: '' }])
+  // the build runs again, then the step: the rebuilt page opens again before its card
+  s.w.files['/proj/.planning/research/sketches/S02-action-picker.html'] = '<html>rebuilt</html>'
+  await $.turn.complete({ answer: said(how).say, durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  expect(s.w.runs.filter(a => a[1] === 'prep.mjs').length).toBe(1)
+  st = JSON.parse(s.w.files['/proj/.bmuz/state.json'])
+  expect(st.current).toBe('ask')
+  await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS } as any)
+  expect(events(s.w).filter((j: any) => j.ev === 'page.open' && j.file === '.planning/research/sketches/S02-action-picker.html').length).toBe(2)
+  // the next round's answer replaces the rework (merged by id; the test world's listener is gone, so no values here)
+  await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { answers: [{ id: 'S02', answer: 'yes' }] } } as any)
+  expect(events(s.w).filter((j: any) => j.ev === 'step.done').pop()).toMatchObject({ step: 'ask', result: { priorArt: 'no', answers: [{ id: 'S02', answer: 'yes' }] } })
+  expect(JSON.parse(s.w.files['/proj/.bmuz/state.json']).againKept).toEqual({})
+})
+
+test('F241 task 12 (L7): BMUZ\'s own bug line names what BMUZ failed to do; without it the report is refused', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w } = bugWorld(on, { current: 'name', status: 'working' })
+  w.files.SCRIPT = w.files.SCRIPT + NL + '## bug.engine · say · added' + NL + "That one's on BMUZ: it couldn't {failed}. It's logged as {bug} on BMUZ's own bug list and gets fixed there, so we carry on." + NL
+  await start($, true)
+  const no: any = await $.tool.call({ ...REPORT, title: 'No rework path', level: 'P1', engine: true } as any)
+  expect(refused(no)).toBe(true)
+  expect(why(no)).toMatch(/add "failed"/)
+  const r: any = await $.tool.call({ ...REPORT, title: 'No rework path', level: 'P1', engine: true, failed: "BMUZ couldn't take a 'rework it' answer." } as any)
+  expect(JSON.parse(String(r.result)).say).toBe(`That one's on BMUZ: it couldn't take a 'rework it' answer. It's logged as ${B004} on BMUZ's own bug list and gets fixed there, so we carry on.`)
+})
+
+test('F241 task 9: the order of work changes mid-stage through the plan tool: checked against the hard rules, journaled, the saved order written again', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w } = bugWorld(on, {})
+  w.files.PIPELINE = JSON.stringify({ id: 'hello', version: 1, steps: [
+    { id: 'plan', kind: 'talk', tools: ['Read'], craft: 'craft/name.md', orders: ['rules', 'look', 'online'], results: ['order'] },
+    { id: 'plan-save', kind: 'script', needs: ['plan'], run: ['node', 'save.mjs'] },
+    { id: 'rules', kind: 'script', part: 'rules', needs: ['plan-save'], title: 'The Rulebook', run: ['node', 'rules.mjs'] },
+    { id: 'look', kind: 'script', part: 'look', needs: ['plan-save', 'rules'], title: 'Look & Sound', run: ['node', 'look.mjs'] },
+    { id: 'online', kind: 'talk', part: 'online', needs: ['plan-save'], title: 'Players & Opponents', tools: ['Read'], craft: 'craft/review.md' },
+  ] })
+  w.files['/proj/.bmuz/state.json'] = JSON.stringify({ pipeline: 'hello', current: 'rules', status: 'working', results: {}, resultsBy: { plan: { order: [{ part: 'rules', why: 'fixed rules' }, { part: 'look', why: 'x' }, { part: 'online', why: 'y' }] } }, retries: {}, finished: ['plan', 'plan-save'], blocked: null, startedAt: 1 })
+  await start($, true)
+  // a part that needs another can't come before it; a started part stays first
+  const bad: any = await $.tool.call({ tool: 'mcp__bmuz__plan', order: ['rules', 'look', 'online'].reverse() } as any)
+  expect(refused(bad)).toBe(true)
+  expect(why(bad)).toMatch(/"rules" is already started|"look" needs "rules" first/)
+  const r: any = await $.tool.call({ tool: 'mcp__bmuz__plan', order: ['rules', 'online', 'look'], why: 'online play worries you most', said: 'do online before the look' } as any)
+  expect(refused(r)).toBe(false)
+  expect(JSON.parse(String(r.result)).say).toBe('New order of work: The Rulebook → Players & Opponents → Look & Sound.')
+  expect(events(w).find((j: any) => j.ev === 'plan.change')).toMatchObject({ step: 'plan', order: ['rules', 'online', 'look'], change: { from: ['rules', 'look', 'online'], why: 'online play worries you most', said: 'do online before the look' } })
+  const st = JSON.parse(w.files['/proj/.bmuz/state.json'])
+  expect(E.planOrder(JSON.parse(w.files.PIPELINE), st)).toEqual(['rules', 'online', 'look'])
+  expect(st.resultsBy.plan.order[0].why).toBe('fixed rules')
+  expect(w.runs.some(a => a[1] === 'save.mjs')).toBe(true)
 })
