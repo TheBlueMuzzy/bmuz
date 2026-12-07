@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 9 (P0 0 · P1 2 · P2 3 · P3 4)
+Open: 10 (P0 0 · P1 2 · P2 3 · P3 5)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -58,6 +58,12 @@ Steps: 1. Design, step players (headless design-garden, .scratch/bmuz-garden-des
 Plugin test file ends red on Claude Code 2.1.337: "the file ran to its end" lists unhandled $.fs.exists rejections
 Steps: 1. Claude Code 2.1.337 (pin is 2.1.333) 2. claude plugin test plugin at ec41d2b (before F243) · Expected: 245/245 as F242 reported · Actual: 245 pass, 1 fail — "a rejection nothing handled: environment 416, 420: $.fs.exists refused: no hooks module … loaded"; each later test that starts a session adds one (F243's 8 tests → 8 listed). Builder's reading, not proven: the session start's 1.5 s clock.after(advance) (register.tsx ~3116) fires after a test's environment is torn down. Likely the version change (the same code was green on 2.1.333) — check it when the pin moves (check:version) · How often: every run on 2.1.337
 <!-- /bmuz bug:b012 -->
+
+### B013 · P3 · open · found 2026-12-07 in Sirius Smugglers, Design · 2 of 10 · The Rulebook
+<!-- bmuz bug:b013 · f9390d7c -->
+"Show me your take" option label reads as confusing
+Steps: 1. Design, The Rulebook, sections step 2. Ask an edge-case box (design.rulebook.edge) 3. Read the option "Show me your take" · Expected: An option that plainly offers a suggestion, e.g. "Hear Claude's suggestion" or "BMUZ's suggestion" · Actual: "Show me your take" reads like the creative's own answer; Muzzy: "is this meant to look like my answer, telling you to show me your take? It's confusing. It should say, Hear Claude's suggestion or BMUZ's suggestion." · How often: every time
+<!-- /bmuz bug:b013 -->
 
 ## Fixed (newest first)
 ### B010 · P1 · won't fix 2026-12-06 · not a bug, withdrawn · found 2026-12-06 in Sirius Smugglers, Design · 1 of 10 · Sketches, Round 1
