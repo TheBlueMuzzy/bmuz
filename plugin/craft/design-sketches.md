@@ -11,7 +11,7 @@ Read first: .planning/research/sketches/sketches.json — the core-loop page ("k
    - Their ids: the GDD's own S number for a listed idea; a new one gets the next free S number (never the core loop's).
    - Nothing worth a sketch (the core loop answered it all): the list is empty.
 3. The list is empty: say "design.sketches.none", then call step_done with {"plan": [], "build": "no"}.
-4. Say "design.sketches.list" with "list" = the sketches joined with " · " ("S01 Space Force preview · S06 Action picker"), and "tests" = one line per sketch, "<id>: <how we'll know: what the creative will see or pick, one plain line>". Then, in a second call, the box "design.sketches.order" (a box never shares a call with a long line), and ask it.
+4. Say "design.sketches.list" with "list" = the sketches joined with " · " ("S01 Space Force preview · S06 Action picker"), and "tests" = one line per sketch, "<id>: <how we'll know: what the creative will see or pick, one plain line>". Then, in a second call, the box "design.sketches.order" with "order" = the sketches in build order, as a list ("S01 Space Force preview"), so the box shows the order it asks about (F245, B014; a box never shares a call with a long line), and ask it.
    - "Change the order or the tests": {"wait": true}; their next message says what; change it, say the list again with the box.
 5. For each sketch, decide (your call, not asked): its knobs (the 2–6 things the creative will want to move, "Speed", "Speed-up per hit") and its rules: the GDD's own rules for the moment it shows, quoted from chapter 8 or the rulebook. The helper who builds it reads them first, with Platform & Play (a computer-first game is played with a mouse: drag and drop, never buttons standing in for a drag).
 

@@ -119,7 +119,9 @@ test('F245 task 3 (B014): design.rulebook.ok names and shows the section it chec
 })
 
 // The check boxes that were asked in a call of their own, after the thing they check was said in another (the sweep).
-export const CHECK_BOXES = ['design.rulebook.ok', 'design.rulebook.flow.ok', 'define.rules.ok', 'define.pitch.how', 'design.order.ok', 'design.sketches.order', 'design.scope2.pitch', 'develop.plan.box']
+// (develop.plan.box is a gate: its plan card is the engine's own show file, right before it, and a gate's words come
+// from the engine's vars, not Claude's slots — left as it is)
+export const CHECK_BOXES = ['design.rulebook.ok', 'design.rulebook.flow.ok', 'define.rules.ok', 'define.pitch.how', 'design.order.ok', 'design.sketches.order', 'design.scope2.pitch']
 
 test('F245 task 3: every check box asked on its own carries what it checks ("show:"), and is refused without it', () => {
   for (const id of CHECK_BOXES) {

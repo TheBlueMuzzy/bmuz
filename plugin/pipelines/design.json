@@ -319,8 +319,8 @@
       "title": "The Rulebook",
       "description": "Then outward, one section at a time: winning, setup, the pieces, each action, edge cases, secrets, names",
       "tools": ["AskUserQuestion", "ToolSearch", "Read", "Glob", "Grep"],
-      "lines": ["design.rulebook.win", "design.rulebook.setup", "design.rulebook.pieces", "design.rulebook.action", "design.rulebook.edge", "design.rulebook.secret", "design.rulebook.names", "design.rulebook.section", "design.rulebook.ok"],
-      "must": ["design.rulebook.section", "design.rulebook.ok"],
+      "lines": ["design.rulebook.win", "design.rulebook.setup", "design.rulebook.pieces", "design.rulebook.action", "design.rulebook.edge", "design.rulebook.secret", "design.rulebook.names", "design.rulebook.ok"],
+      "must": ["design.rulebook.ok"],
       "craft": "craft/design-sections.md",
       "results": ["rulebook"]
     },

@@ -7,7 +7,7 @@ Craft note (define, step "decides" — F233 — Finished games come in as fixed:
    - The Pitch: 3–5 lines written to "you" ("lines", a list) and one line ("oneliner").
    - The Core Loop: "You ___, then ___, so you can ___." from how a turn goes ("loop").
 3. The slots are clauses the line puts its own full stops after: "feelings", "know" and "oneliner" end with no full stop. Say mcp__bmuz__say {"line": "define.rules", "slots": {"feelings": "...", "know": "...", "pillars": ["**<Pillar>**: <what it means here>", …], "oneliner": "...", "lines": ["You …", …], "loop": "..."}}. It's long, so it's your whole reply; end your turn (the engine carries the step on).
-4. Then say "define.rules.ok" and ask its box.
+4. Then say "define.rules.ok" with "rules" = the four, one short item each (["The Feelings: …", "The 3 Pillars: …", "The Pitch: <the one-liner>", "The Core Loop: …"]): the box shows what "that" is (F245, B014), and ask its box.
    - "Yes, that's it": call step_done.
    - "Change some": call mcp__bmuz__say {"wait": true} and end your turn (the option already said "next, tell me what"). Their next message is what to change: change only that, then say "define.rules" again with the new draft (end your turn), then "define.rules.ok" again.
 5. In an auto run, take the test answers (or keep the draft, and list the question in "asks").

@@ -158,7 +158,9 @@ test('Define on the conversion path: one "What your rulebook decides" page, then
   const page = E.renderLine(script, 'define.rules', { feelings: 'challenge: racing the moon to fill orders before the market closes', know: 'they groan when someone fills the order they were building', pillars: ['**Race the moon**: every turn counts down', '**Read the market**: what others are collecting', '**Small hands**: three goods, hard choices'], oneliner: 'Fill the night market\'s orders before the moon sets.', lines: ['You push your cart around a ring of stalls.', 'You swap goods to match an order before anyone else.'], loop: 'You move, then take or swap a good, so you can fill an order.' })
   assert.match(page.text, /^\*\*What Your Rulebook Decides\*\*\nHere's what your rules already decide, as I read them:\n\n\*\*The Feelings:\*\* challenge: racing the moon/)
   assert.match(page.text, /\*\*The 3 Pillars:\*\*\n· \*\*Race the moon\*\*: every turn counts down\n/)
-  const box = E.renderLine(script, 'define.rules.ok', {})
+  // (F245, B014: the box shows the four it asks about)
+  const box = E.renderLine(script, 'define.rules.ok', { rules: ['The Feelings: challenge', 'The 3 Pillars: Race the moon · Read the market · Small hands', 'The Pitch: Fill the night market\'s orders before the moon sets.', 'The Core Loop: You move, then take or swap a good, so you can fill an order.'] })
+  assert.match(box.box.question, /^· The Feelings: challenge\n[\s\S]*· The Core Loop: You move, then take or swap a good, so you can fill an order\.\nIs that your game\?$/)
   assert.deepEqual(box.box.options.map(o => o.label), ['Yes, that\'s it', 'Change some'])
   // the lock still writes GDD Part 1 the same way: chapters 1–4 chosen from one step, the ✓ lines filled from it
   const state = JSON.parse(readFileSync(join(dir, '.bmuz/state.json'), 'utf8'))
