@@ -105,7 +105,7 @@ test('lines not in the approved script are marked "added" (each one has an Ask M
     'design.sketches', 'design.welcome',
     // (F241 core first, Muzzy 2026-12-06: the core loop opens Design)
     'design.core']
-  assert.deepEqual(Object.values(script.lines).filter(l => l.added).map(l => l.id).sort(), [...F233, ...F234, ...F235, ...F235_BOXES, ...F236, ...F241, 'any.keep', 'bug.fix.done', 'bug.fix.reproduced', 'bug.fix.start', 'bug.none', 'bug.now', 'bug.often', 'bug.verified', 'define.feelings.eight', 'deliver.back', 'deliver.live', 'deliver.notready.box', 'design.rulebook.ok', 'design.rulebook.section', 'design.sketches.none', 'design.time.notrap', 'develop.idea', 'develop.plan.one', 'develop.setup.nologin', 'develop.waiting', 'release.none', 'release.notyet', 'release.out', 'release.walk', 'release.walk.link', 'release.walk.live.box', 'research.busy', 'research.changed', 'research.lost', 'research.none', 'research.notstarted', 'research.wait'].sort())
+  assert.deepEqual(Object.values(script.lines).filter(l => l.added).map(l => l.id).sort(), [...F233, ...F234, ...F235, ...F235_BOXES, ...F236, ...F241, 'any.keep', 'bug.fix.done', 'bug.fix.reproduced', 'bug.fix.start', 'bug.none', 'bug.now', 'bug.often', 'bug.verified', 'define.feelings.eight', 'deliver.back', 'deliver.live', 'deliver.notready.box', 'design.rulebook.ok', 'design.sketches.none', 'design.time.notrap', 'develop.idea', 'develop.plan.one', 'develop.setup.nologin', 'develop.waiting', 'release.none', 'release.notyet', 'release.out', 'release.walk', 'release.walk.link', 'release.walk.live.box', 'research.busy', 'research.changed', 'research.lost', 'research.none', 'research.notstarted', 'research.wait'].sort())
 })
 
 // F229: the research reply (the spec's "Any time: when the designer steps in"), word for word, the [slot] parts and the
@@ -170,7 +170,8 @@ test('word for word: bold marks, curly quotes, bullet signs and spacing don\'t c
 })
 
 test('the box check: the script\'s box passes exactly; another question, other options or a lost description is refused with the box to ask', () => {
-  const r = E.renderLine(script, 'define.pitch.how', {})
+  // (F245, B014: the box shows the pitch it asks about)
+  const r = E.renderLine(script, 'define.pitch.how', { pitch: 'Fill the night market\'s orders before the moon sets.' })
   const pending = [{ id: r.id, n: 1, box: r.box }]
   const asked = q => [{ question: r.box.question, header: r.box.header, multiSelect: false, options: r.box.options.map(o => ({ ...o })), ...q }]
   assert.deepEqual(E.boxProblem(pending, asked({})), { used: ['define.pitch.how#1'] })

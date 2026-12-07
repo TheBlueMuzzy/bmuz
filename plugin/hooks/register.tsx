@@ -29,6 +29,8 @@ let flowAskedHere = ''
 let nudges = { key: '', n: 0 }
 // The same count for the "carry on" after a long line (F232 review: it had no cap and could loop forever).
 let continues = { key: '', n: 0 }
+// (F245) The same count for "rule the creative's reply first", per reply held.
+let rulingNudges = { key: '', n: 0 }
 // '' | 'declined' (the creative closed the last question box without answering): their next chat message is the
 // answer, so the turn's open end isn't nudged. (An open ask for links, state.paste, isn't nudged either.)
 let quietWait = ''
@@ -764,8 +766,8 @@ async function registerAll($: any) {
   })
   await $.tool.register({
     name: 'say',
-    description: 'BMUZ engine: say one of the current step\'s script lines (or several at once), word for word. Give its id ("line") and the game-specific parts ("slots"). Returns the exact words ("say") or the question box to ask ("box"), and what to do next ("then"). "wait": true = say nothing more and end your turn; the creative\'s next message is the answer.',
-    inputSchema: { type: 'object', properties: { line: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, slots: { type: 'object' }, wait: { type: 'boolean' } } },
+    description: 'BMUZ engine: say one of the current step\'s script lines (or several at once), word for word. Give its id ("line") and the game-specific parts ("slots"). Returns the exact words ("say") or the question box to ask ("box"), and what to do next ("then"). "wait": true = say nothing more and end your turn; the creative\'s next message is the answer. "ruling" (F245): how you read the creative\'s reply in their own words, before anything is stored — "answer", "correction" or "asked back" (or {"<line>": ruling} per line). "reword": after "asked back", the same box\'s question in your own words (with its one "line" and "slots").',
+    inputSchema: { type: 'object', properties: { line: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, slots: { type: 'object' }, wait: { type: 'boolean' }, ruling: { anyOf: [{ type: 'string', enum: ['answer', 'correction', 'asked back'] }, { type: 'object' }] }, reword: { type: 'string' } } },
     isDeferred: false,
   })
   await $.tool.register({
@@ -1932,6 +1934,55 @@ async function flowFinished($: any, n: any) {
   return next // the caller lets turn.complete run the next step
 }
 
+// ---- F245: the reply held for Claude's ruling (state.reply), then stored — or not ----
+// A reply in the creative's own words (typed in a script box, or their message answering an open question) is held:
+// journaled as "reply" (their words, kept), never as "answer" until Claude rules it one. Returns the note for Claude.
+async function holdReply($: any, reply: any) {
+  ctx.state = { ...ctx.state, reply }
+  await journal($, { ev: 'reply', step: reply.step, ...(reply.ask ? { line: reply.lines[0] } : { lines: reply.lines }), via: reply.via, text: String(reply.text).slice(0, 6000) })
+  await save($)
+  rulingNudges = { key: '', n: 0 }
+  return E.rulingNote(reply)
+}
+
+// The ruling applied (out = E.applyRuling's): what is answered is stored now exactly as an answer always was (the
+// journal's "answer", the "next, …" wait and the line a "follows" line waits for); what is asked back is journaled with
+// their words and stored nowhere. Returns what the say tool answers.
+async function recordRuling($: any, step: any, reply: any, out: any) {
+  ctx.state = out.state
+  const by = out.byLine
+  const notes: string[] = []
+  if (out.answered.length) {
+    const ruling = out.answered.map((l: string) => by[l]).includes('correction') ? 'correction' : 'answer'
+    if (reply.ask) {
+      await journal($, { ev: 'answer', step: reply.step, line: reply.lines[0], via: reply.via, text: reply.text, ruling })
+      notes.push(E.answerNote(reply.ask, reply.text))
+    } else {
+      // (F245 fix 4: when some boxes of the reply were asked back, the answer holds only the answered boxes' own words —
+      // each as Claude Code gives it, "<question>"="<answer>" — never the asked-back words)
+      const own = out.askedBack.length ? (reply.replies || []).filter((r: any) => out.answered.includes(r.line)).map((r: any) => `"${r.question || r.line}"="${r.text}"`).join(', ') : ''
+      await journal($, { ev: 'answer', step: reply.step, lines: out.answered, via: reply.via, text: String(own || reply.text).slice(0, 6000), ruling })
+      const asked = (reply.asked || []).filter((b: any) => out.answered.includes(b.id))
+      if (asked.length) {
+        const what = E.nextPick(asked, reply.text)
+        ctx.state = { ...ctx.state, waitFor: what ? { step: reply.step, what } : null, lastBox: { step: reply.step, line: asked[asked.length - 1].id, slots: asked[asked.length - 1].slots || {} } }
+      }
+      const mine = (reply.replies || []).find((r: any) => r.line === E.LINKS_LINE)
+      notes.push(out.answered.includes(E.LINKS_LINE) && mine ? E.answerNote({ line: E.LINKS_LINE }, mine.text) : `BMUZ engine: stored as their ${ruling} to ${out.answered.map((l: string) => `"${l}"`).join(', ')}. Use their words exactly, then carry on with the step.`)
+    }
+  }
+  for (const b of out.askedBack) await journal($, { ev: 'box.askedBack', step: reply.step, line: b.line, via: reply.via, words: b.words })
+  if (out.askedBack.length) {
+    const reopened = !!reply.ask && !reply.box
+    if (reopened) await journal($, { ev: 'ask.open', step: reply.step, line: reply.lines[0], via: 'askedBack' })
+    notes.push(reopened
+      ? 'BMUZ engine: asked back — nothing is stored as their answer and the question stays open. Rethink what you asked: answer them in your own words, short, showing the thing it is about, and end your turn; their next message is the answer.'
+      : `BMUZ engine: asked back — nothing is stored as their answer and the step stays open. Rethink what you asked: they couldn't tell what it was about. Ask the same box again in your own words: ${E.SAY_TOOL} {"line": "${out.askedBack[0].line}", "slots": {…}, "reword": "<your question, naming and showing the thing>"} (at most one short line before it; the options stay the script's).`)
+  }
+  await save($)
+  return { ruled: by, then: notes.join(' ') }
+}
+
 // ---- The script (F232 task 2): Claude asks for a line by id; the engine hands back the exact words ----
 // A "free" line opens "the next message is the answer" (state.ask; F228's ask for links, generalised); a "box" line is
 // kept until AskUserQuestion asks exactly it (state.boxes); every line said is checked word for word at the turn's end.
@@ -1948,6 +1999,14 @@ async function sayTool($: any, e: any) {
   // question always ends with the script's plain "Type your answer below." (any.type), so the last thing on screen
   // says what to do. A script without the line (an old test script) says nothing extra.
   const typeLine = ctx.script && ctx.script.lines && ctx.script.lines[E.TYPE_LINE] ? String(ctx.script.lines[E.TYPE_LINE].text) : ''
+  // F245: the ruling on the creative's reply comes first; a "line" in the same call is said after it
+  if (e.ruling !== undefined) {
+    const reply = ctx.state.reply && ctx.state.reply.step === step.id ? ctx.state.reply : null
+    const out = E.applyRuling({ ...ctx.state, reply }, e.ruling)
+    if (out.why) return deny(out.why)
+    const ruled = await recordRuling($, step, reply, out)
+    if (e.line === undefined && e.wait !== true) return { result: JSON.stringify(ruled) }
+  }
   if (e.wait === true) {
     if (ctx.auto) return { result: JSON.stringify({ say: '', then: 'Auto run: nobody will type. Take the creative\'s answer from the test answers (or the sensible default) and carry on in this turn.' }) }
     // F236 task 2: a wait names what it waits for — the "next, …" words of the option they just picked (a box here, or
@@ -1977,25 +2036,30 @@ async function sayTool($: any, e: any) {
   // question?" only after "Played it?")
   // (and pairs by the slots both share: "Did S01 answer?" follows "Played S01?", never "Played S02?" — headless 02:06)
   const callSlots = e.slots && typeof e.slots === 'object' && !Array.isArray(e.slots) ? e.slots : {}
-  const early = ids.find(id => step.follows && step.follows[id] && !(ctx.state.lastBox && ctx.state.lastBox.step === step.id && ctx.state.lastBox.line === step.follows[id] && E.sameShared(ctx.state.lastBox.slots, callSlots)))
+  // (F245 fix 1: a box asked back is asked again reworded. Its one-shot guards — a line that follows a box, a sketch's
+  // wait, the opening, "already in the document" — let it through the first time and may have been used up by that ask
+  // ("Did S02 answer?" ends S02's wait), so the reword of a line on record as asked back doesn't meet them again; the
+  // box itself is still checked against the ask-back on record — its line and what it is about — below.)
+  const rewording = e.reword !== undefined && ids.length === 1 && E.askedBackOpen(ctx.state).includes(ids[0])
+  const early = !rewording && ids.find(id => step.follows && step.follows[id] && !(ctx.state.lastBox && ctx.state.lastBox.step === step.id && ctx.state.lastBox.line === step.follows[id] && E.sameShared(ctx.state.lastBox.slots, callSlots)))
   if (early) return deny(`BMUZ engine: "${early}" comes only after "${step.follows[early]}" is answered: say "${step.follows[early]}" and ask its box first.`)
   // F241: a sketch's card starts its wait; "Did it answer?" comes only for the sketch that waits, once its values are in (a
   // press, or a paste) and said. (Review 1: this replaces "follows" — no wait, another sketch, or no values: refused.)
   const sends = step.sends || null
   const waiting = sends ? E.sketchWaiting(ctx.state) : null
   const named = String(callSlots.sketch ?? '').trim()
-  if (sends && ids.includes(sends.wait)) {
+  if (!rewording && sends && ids.includes(sends.wait)) {
     if (!/^S\d{2,}$/.test(named)) return deny(`BMUZ engine: "${sends.wait}" needs "sketch" in "slots": the sketch's id, like "S02".`)
     // (review 4: one sketch waits at a time — the next card waits for this one's values)
     if (waiting && waiting.sketch !== named && !waiting.got) return deny(`BMUZ engine: ${waiting.sketch} still waits for ➤ Send to Claude: its values come before the next sketch. Nothing to say now: end your turn.`)
   }
   // F241 task 10 (B010, L4–L6): the "missed" box needs no values and no ➤ Send — for the sketch that waits, or one already
   // answered ("No, it didn't answer it"); never while another sketch waits
-  if (sends && sends.missed && ids.includes(sends.missed)) {
+  if (!rewording && sends && sends.missed && ids.includes(sends.missed)) {
     if (!/^S\d{2,}$/.test(named)) return deny(`BMUZ engine: "${sends.missed}" needs "sketch" in "slots": the sketch's id, like "S02".`)
     if (waiting && waiting.sketch !== named && !waiting.got) return deny(`BMUZ engine: ${waiting.sketch} is the sketch that waits; "${sends.missed}" is for it (or for one already answered).`)
   }
-  if (sends && ids.includes(sends.answer)) {
+  if (!rewording && sends && ids.includes(sends.answer)) {
     if (!waiting || waiting.sketch !== named) return deny(`BMUZ engine: "${sends.answer}" is asked for the sketch that waits${waiting ? ` (${waiting.sketch})` : ', and none does: say its card first'}.`)
     // (L5: after their note that it missed, the box that leads with "Yes, keep these values" isn't asked)
     if (waiting.missed && sends.missed) return deny(`BMUZ engine: the creative said ${waiting.sketch} missed the mark, so "${sends.answer}" (it leads with keeping it) isn't asked. Say "${sends.missed}" for ${waiting.sketch} and ask its box: no values are needed.`)
@@ -2004,11 +2068,11 @@ async function sayTool($: any, e: any) {
     if (!waiting.gotSaid && !ids.includes(sends.got)) return deny(`BMUZ engine: say "${sends.got}" first (with {"sketch": "${waiting.sketch}"}): the creative sees the values BMUZ got before "Did it answer?".`)
   }
   // (F235 task 5: an opening the engine already showed isn't said again)
-  const again = ctx.state.shownOpening === step.id && step.opening ? ids.filter(id => step.opening.includes(id)) : []
+  const again = !rewording && ctx.state.shownOpening === step.id && step.opening ? ids.filter(id => step.opening.includes(id)) : []
   if (again.length) return deny(`BMUZ engine: ${again.map(id => `"${id}"`).join(', ')} was already shown to the creative with the step's message. Don't say it again: go on with the step's next line.`)
   // The step opens with its opening lines, said first, together.
   const opened = ctx.state.opened === step.id
-  if (step.opening && !opened && JSON.stringify(ids.slice(0, step.opening.length)) !== JSON.stringify(step.opening)) {
+  if (!rewording && step.opening && !opened && JSON.stringify(ids.slice(0, step.opening.length)) !== JSON.stringify(step.opening)) {
     return deny(`BMUZ engine: this step opens with ${JSON.stringify(step.opening.length === 1 ? step.opening[0] : step.opening)}: say that first (one ${E.SAY_TOOL} call).`)
   }
   let slots = e.slots && typeof e.slots === 'object' && !Array.isArray(e.slots) ? e.slots : {}
@@ -2034,7 +2098,7 @@ async function sayTool($: any, e: any) {
     if (own.length) return deny(`BMUZ engine: each of "questions" is one of this step's pool lines, as {"line": "<id>", "slots": {…}} (never your own words): ${JSON.stringify(own[0]).slice(0, 120)} isn't.`)
   }
   // (F234 rule 2: what the design document already holds is never asked, not even as a Keep)
-  const there = E.asksThere(ctx.state.asked && ctx.state.asked[step.id], ids, slots, ctx.script)
+  const there = !rewording && E.asksThere(ctx.state.asked && ctx.state.asked[step.id], ids, slots, ctx.script)
   if (there) return deny(`BMUZ engine: "${there.what}" is already in the design document (${there.why}), so it isn't asked, not even as a Keep. Leave it out and ask the next question.`)
   // F235 task 4 (findings 8, 10): a line that points at the project page opens it, and its {link} says so
   // F236 task 1: a card's {file} (a sketch page) is opened for them first, and its link says so
@@ -2044,6 +2108,26 @@ async function sayTool($: any, e: any) {
   const rendered = ids.map(id => E.renderLine(ctx.script, id, withPage))
   const bad = rendered.find((r: any) => r.error)
   if (bad) return deny(`BMUZ engine: ${bad.error}.`)
+  // F245 task 2: a box the creative asked back on is asked again in Claude's own words (never restated); a reword is
+  // allowed only then, for that one line — without the ruling, the script's words stand
+  // (F245 fix 2: the ask-back on record is for one box — its line and what it is about, E.boxKey — so another section's
+  // box is asked as written, and only that box may be reworded)
+  if (e.reword !== undefined) {
+    if (ids.length !== 1 || rendered[0].kind !== 'box') return deny('BMUZ engine: "reword" goes with exactly one box line: {"line": "<id>", "slots": {…}, "reword": "<your question>"}.')
+    const back = E.askedBackFor(ctx.state, ids[0], E.boxKey(rendered[0]))
+    if (!back) return deny(`BMUZ engine: "${ids[0]}" with these slots is asked in the script's words: a box is reworded only after the creative asked back on that box (their reply ruled "asked back")${E.askedBackOpen(ctx.state).includes(ids[0]) ? ', and the one they asked back on is about something else: give its own slots' : ''}. Leave "reword" out.`)
+    const re = E.rewordBox(rendered[0], e.reword)
+    if (re.why) return deny(re.why)
+    // (the box keeps its script question as "ask", so its key stays the one on record)
+    rendered[0] = { ...rendered[0], ask: rendered[0].ask ?? rendered[0].box.question, box: re.box }
+    await journal($, { ev: 'box.reworded', step: step.id, line: ids[0], words: back.words, question: re.box.question })
+  } else {
+    const bareAt = rendered.findIndex((r: any) => r.kind === 'box' && E.askedBackFor(ctx.state, r.id, E.boxKey(r)))
+    if (bareAt >= 0) {
+      const back = E.askedBackFor(ctx.state, rendered[bareAt].id, E.boxKey(rendered[bareAt]))
+      return deny(`BMUZ engine: the creative asked back on "${back.line}" ("${String(back.words).slice(0, 120)}"): the same words again won't help. Ask it your own way: {"line": "${back.line}", "slots": {…}, "reword": "<your question, naming and showing what it is about>"}.`)
+    }
+  }
   const boxes = rendered.filter((r: any) => r.kind === 'box')
   const words = rendered.filter((r: any) => r.kind !== 'box')
   // Words before a box in one call are fine when they are short and none is a free question ("Got it: added to …"
@@ -2115,7 +2199,8 @@ async function sayTool($: any, e: any) {
   let n = (ctx.state.boxes || []).reduce((m: number, b: any) => Math.max(m, b.n || 0), 0)
   if (boxes.length) {
     const keep = E.shortSlots(slots)
-    const add = boxes.map((r: any) => ({ id: r.id, n: ++n, box: r.box, ...(r.card ? { card: r.card } : {}), ...(step.follows ? { slots: keep } : {}) }))
+    // (F245 fix 2: each box carries what it is about, so an ask-back is that box's alone)
+    const add = boxes.map((r: any) => ({ id: r.id, n: ++n, box: r.box, key: E.boxKey(r), ...(r.card ? { card: r.card } : {}), ...(step.follows ? { slots: keep } : {}) }))
     // (F236 task 3: an auto run never asks — its test answers or defaults answer the box as it is handed out)
     ctx.state = { ...ctx.state, boxes: [...(ctx.state.boxes || []), ...add], opened: step.id, ...(ctx.auto ? { lastBox: { step: step.id, line: boxes[boxes.length - 1].id, slots: keep } } : {}) }
     for (const r of boxes) await journal($, { ev: 'line', step: step.id, line: r.id, kind: 'box', box: r.box })
@@ -3034,6 +3119,15 @@ export const register: Register = on => {
       await journal($, { ev: 'deviation', step: ctx.state.current, tool: call.tool, agentId: call.agentId ?? null, why: verdict.why })
       return { deny: verdict.why }
     }
+    // F245: a reply in the creative's own words waits for Claude's ruling before anything stores it or moves past it, and
+    // a step whose box was asked back can't end until it is asked again and answered (a wrap-up is the creative's choice)
+    if (!call.agentId && !verdict.stepInBox) {
+      const held = E.rulingHold(ctx.state, call.tool, e) || (call.tool === E.ENGINE_TOOL && !((e as any).result && (e as any).result.wrap === true) ? E.askedBackHold(ctx.state) : null)
+      if (held) {
+        await journal($, { ev: 'deviation', step: ctx.state.current, tool: call.tool, agentId: null, why: held })
+        return { deny: held }
+      }
+    }
     // F232: a script step says its opening before it asks or finishes anything.
     const cur0 = E.stepById(ctx.pipeline, ctx.state.current)
     if (cur0 && cur0.kind === 'talk' && cur0.opening && ctx.state.status === 'working' && ctx.state.opened !== cur0.id && (call.tool === E.ENGINE_TOOL || call.tool === 'AskUserQuestion') && !call.agentId && !verdict.stepInBox) {
@@ -3075,6 +3169,14 @@ export const register: Register = on => {
           return { deny: why }
         }
       }
+    }
+    // F245: a step-in that comes in place of an answer (a bug, an idea, a decision, new research) takes the reply that
+    // waits for a ruling: it is stored as nothing, and the step's question is asked again the way it was (carryOnWords)
+    if (!call.agentId && ctx.state.reply && ctx.state.reply.step === ctx.state.current && ((call.tool === E.BUG_TOOL && (e as any).ask !== true) || call.tool === E.IDEA_TOOL || call.tool === E.DECIDED_TOOL || (call.tool === E.RESEARCH_TOOL && typeof (e as any).question === 'string'))) {
+      const reply = ctx.state.reply
+      ctx.state = { ...ctx.state, reply: null, ...(reply.ask && !reply.box ? { ask: reply.ask } : {}) }
+      await journal($, { ev: 'reply.stepin', step: reply.step, lines: reply.lines, tool: call.tool })
+      await save($)
     }
     if (call.tool === E.ENGINE_TOOL) return stepDone($, e)
     if (call.tool === E.SAY_TOOL) return sayTool($, e)
@@ -3180,7 +3282,8 @@ export const register: Register = on => {
       if ((res?.deny || res?.isError) && E.isChatInstead(res) && asked.length && !ctx.auto) {
         const last = asked[asked.length - 1]
         // (F235 review fix: the other boxes asked in the same call go back to pending, so none is lost; Claude asks them after)
-        ctx.state = { ...ctx.state, boxes: [...(ctx.state.boxes || []), ...asked.slice(0, -1)], ask: { step: ctx.state.current, line: last.id, text: last.box.question }, lastBox: { step: ctx.state.current, line: last.id, slots: last.slots || {} } }
+        // (F245: a box opened this way stays a box — asked back, it is reworded, never re-opened as a free question)
+        ctx.state = { ...ctx.state, boxes: [...(ctx.state.boxes || []), ...asked.slice(0, -1)], ask: { step: ctx.state.current, line: last.id, text: last.box.question, box: true, key: last.key || '' }, lastBox: { step: ctx.state.current, line: last.id, slots: last.slots || {} } }
         await journal($, { ev: 'ask.open', step: ctx.state.current, line: last.id, via: 'chat' })
         await save($)
         await markActive($)
@@ -3206,15 +3309,22 @@ export const register: Register = on => {
         // these (ideate-doc.mjs), so a quote Claude hands back as theirs is checked, not trusted.
         // (review fix 9: the step-in box's answer is the bug report's, never the step's own words)
         if (stepInAsk) await journal($, { ev: 'stepin.answer', during: ctx.state.current, text: E.answerText(res).slice(0, 600) })
-        else {
+        else if (asked.length && E.needsRuling(E.boxReplies(asked, (e as any).questions, res))) {
+          // F245: their own words in a script box ("Type something.", or a reply the engine can't read) are held for
+          // Claude's ruling — an answer, a correction, or asked back — and nothing is stored until then
+          const replies = E.boxReplies(asked, (e as any).questions, res)
+          const note = await holdReply($, { step: ctx.state.current, lines: [...new Set(asked.map((b: any) => b.id))], via: 'box', text: E.answerText(res), replies, asked: asked.map((b: any) => ({ id: b.id, box: b.box, key: b.key || '', ...(b.slots ? { slots: b.slots } : {}) })) })
+          return { ...res, context: [...(res.context ?? []), note] }
+        } else {
           // (F235 task 8: the lines the box asked, so a script can find the answer to one line — release.walk.link)
           const lines = [...new Set(asked.map((b: any) => b.id))]
-          await journal($, { ev: 'answer', step: ctx.state.current, ...(lines.length ? { lines, via: 'box' } : {}), text: E.answerText(res).slice(0, 6000) })
+          // (F245: a picked option is one of the script's own answers: the engine rules it, "option")
+          await journal($, { ev: 'answer', step: ctx.state.current, ...(lines.length ? { lines, via: 'box', ruling: 'option' } : {}), text: E.answerText(res).slice(0, 6000) })
           // (F236 task 2: an option that says "next, …" picked — what the wait that follows waits for)
           // (F236 task 3: and the box line answered last, for a line that "follows" it)
           if (asked.length) {
             const what = E.nextPick(asked, E.answerText(res))
-            ctx.state = { ...ctx.state, waitFor: what ? { step: ctx.state.current, what } : null, lastBox: { step: ctx.state.current, line: asked[asked.length - 1].id, slots: asked[asked.length - 1].slots || {} } }
+            ctx.state = { ...E.clearAskedBack(ctx.state, asked.map((b: any) => ({ line: b.id, key: b.key || '' }))), waitFor: what ? { step: ctx.state.current, what } : null, lastBox: { step: ctx.state.current, line: asked[asked.length - 1].id, slots: asked[asked.length - 1].slots || {} } }
             await save($)
           }
           // (the ask for links, now a box: what they typed in it is their material, as the free line's answer was)
@@ -3413,11 +3523,17 @@ export const register: Register = on => {
       return next({ ...(e as any), context: [...((e as any).context ?? []), waitNote, ...brokenHint] })
     }
     if (openAsk && !/^\s*bmuz\b/i.test(text)) {
-      await journal($, { ev: 'answer', step: openAsk.step, line: openAsk.line, via: 'typed', text })
       ctx.state = { ...ctx.state, ask: null }
       await journal($, { ev: 'ask.closed', step: openAsk.step, line: openAsk.line, never: E.isNeverMind(text) })
-      await save($)
       askClosedThisTurn = true
+      // F245: their message is held for Claude's ruling (an answer, a correction, or asked back) before it is stored as
+      // the answer; "never mind" to the ask for links is no question back, so it is stored at once, as before
+      if (!ctx.auto && !(openAsk.line === E.LINKS_LINE && E.isNeverMind(text))) {
+        const note = await holdReply($, { step: openAsk.step, lines: [openAsk.line], via: 'typed', text, ask: openAsk, ...(openAsk.box ? { box: true, key: openAsk.key || '' } : {}) })
+        return next({ ...(e as any), context: [...((e as any).context ?? []), note, ...brokenHint] })
+      }
+      await journal($, { ev: 'answer', step: openAsk.step, line: openAsk.line, via: 'typed', text })
+      await save($)
       return next({ ...(e as any), context: [...((e as any).context ?? []), E.answerNote(openAsk, text), ...brokenHint] })
     }
     // F235 task 5 (finding 2, Sirius Smugglers rerun 3: "7 quotes not found in their words"): the creative answered
@@ -3647,6 +3763,23 @@ export const register: Register = on => {
           creativeTurn = false
           return r
         }
+      }
+    }
+    // F245: a turn that ends with the creative's reply still unsorted is told to rule it (at most MAX_NUDGES per reply;
+    // then the hold stays and the stall path takes it) — silence is never taken as an answer
+    const unruled = !ctx.auto && ctx.state.status === 'working' && ctx.state.reply && ctx.state.reply.step === ctx.state.current ? ctx.state.reply : null
+    if (unruled && !(e as any).isAborted) {
+      const step = E.stepById(ctx.pipeline, ctx.state.current) || { id: ctx.state.current }
+      const key = `${unruled.step}#${unruled.lines.join(',')}#${String(unruled.text).length}`
+      if (rulingNudges.key !== key) rulingNudges = { key, n: 0 }
+      const text = E.rulingNudge(step, unruled, rulingNudges.n)
+      if (text) {
+        rulingNudges.n += 1
+        await journal($, { ev: 'nudge', step: step.id, n: rulingNudges.n, unruled: unruled.lines })
+        await $.prompt.submit({ text })
+        quietTurn = false
+        creativeTurn = false
+        return r
       }
     }
     // A long line was shown and the step goes on: its next question comes in a turn of its own (a box would cover it).

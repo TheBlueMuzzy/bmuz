@@ -23,7 +23,7 @@ The Build Plan and the Blueprint Review always come last; they aren't ordered.
    - Which of Define's risks is the biggest, and which part settles each?
 3. Decide the order, riskiest first, one plain reason each from THIS game, led by what playing the core loop showed: the thing that most worried or surprised the creative while playing goes first. A risk that is a part's own subject goes early when it could change everything else (a hidden-information game going online: Players & Opponents before the screens). Polish (the look) goes late unless playing showed the look is the risk.
 4. Say mcp__bmuz__say {"line": "design.order", "slots": {"game": "<the game's name>", "has": "<what it already has, in a few words: rules fixed and played on paper, computer first, …>", "played": "<what playing the core loop showed, in a few words, their words where you can: kept, \"the UI is off pretty bad\", turns felt slow>", "order": ["<Part name>: <why, one plain line>", …], "risks": ["<risk, short> → <Part name>", … one per risk in chapter 7]}}. It is long, so it is shown in a turn of its own: end your turn; the engine carries the step on.
-5. Then mcp__bmuz__say {"line": "design.order.ok"} and ask the box.
+5. Then mcp__bmuz__say {"line": "design.order.ok", "slots": {"order": ["<Part name>", … the parts in order, names only]}} and ask the box (it shows the order it asks about: F245, B014).
    - "Change it": {"wait": true}; their next message says what. Weigh it honestly (their ideas are often simpler and better); change the order, say "design.order" again with the new order and ask the box again.
 6. An auto run: take the order you worked out.
 

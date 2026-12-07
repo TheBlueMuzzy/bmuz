@@ -16,6 +16,9 @@ How an entry reads:
   `[each slot]` makes one option per item of a list (`{.}` is the item, `{field}` a field of it).
 - (F235) `{example}` in a question: one or two short examples from THIS game, said right above where they type; the
   engine refuses the line without one. A list slot is given as a list (bullet points), never a run of semicolons.
+- (F245, B014) `show: {slot}` in a box: what a check box checks, shown inside the box (above the question when written
+  before the `?` line, below it when after). The engine refuses the box without it, and keeps it when the box is
+  asked again in Claude's own words after the creative asked back.
 
 # Stage 1 · Ideate
 
@@ -257,6 +260,7 @@ Here's what your rules already decide, as I read them:
 **The Core Loop:** {loop}
 
 ## define.rules.ok · box · added
+show: {rules}
 ? Is that your game?
 header: Your rules
 - Yes, that's it — these four go into your design document as decided
@@ -368,6 +372,7 @@ Here's my take:
 One line: {oneliner}
 
 ## define.pitch.how · box
+show: {pitch}
 ? How's that?
 header: The pitch
 - Keep it
@@ -658,6 +663,7 @@ Define's risks, and where each gets settled:
 {risks}
 
 ## design.order.ok · box · added
+show: {order}
 ? Work in this order?
 header: Order
 - Yes, this order
@@ -678,6 +684,7 @@ Your list: {list}. Before I build each one, here's how we'll know the answer:
 Your sketch list is empty, so there's nothing to build in this round. A new sketch can be added any time.
 
 ## design.sketches.order · box
+show: {order}
 ? Build them in this order?
 header: Order
 - Yes, build them
@@ -751,6 +758,7 @@ Here's the Flow as I've written it:
 The full rulebook is on your project page now, as its own tab.
 
 ## design.rulebook.flow.ok · box
+show: {flow#}
 ? Is that how a turn goes?
 header: The Flow
 - Yes
@@ -798,12 +806,9 @@ header: Names
 - Show me your take — one name per thing, from what we've said
 - Keep the rules' words — the names my rules already use
 
-## design.rulebook.section · say · added
-Here's {section} as I've written it:
-{text}
-
 ## design.rulebook.ok · box · added
-? Is that right?
+? Is {section} right?
+show: {lines}
 header: Rulebook
 - Yes
 - Change something — next, tell me what
@@ -874,6 +879,7 @@ The vertical slice is now: {slice}.
 New risks: {risks}. New sketches, added as round 2: {sketches}.
 
 ## design.scope2.pitch · box
+show: {pitch}
 ? Does the pitch still say it right?
 header: The pitch
 - Yes

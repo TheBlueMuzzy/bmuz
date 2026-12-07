@@ -204,7 +204,7 @@ const GARDEN_DESIGN = {
     'What happens when (an edge case)?': 'Two weather cards on the same row: the second one waits a turn. The exact rule is TBD.',
     'What\'s secret, from whom, and until when?': 'Your hand is secret until you play a card.',
     'What do players call each thing and each action?': 'Seed, bloom, row, weather, hail, rain, plant.',
-    'Is that right? (each section)': 'Yes',
+    'Is <section> right? (each section, its lines shown in the box)': 'Yes',
   },
   content: {
     'Anything missing? (the kinds of things)': 'That is all.',

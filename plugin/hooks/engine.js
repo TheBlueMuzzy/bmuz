@@ -468,7 +468,8 @@ function dropSteps(state, drop) {
   const finished = state.finished.filter(id => !drop.has(id))
   const resultsBy = Object.fromEntries(Object.entries(state.resultsBy || {}).filter(([id]) => !drop.has(id)))
   const retries = Object.fromEntries(Object.entries(state.retries || {}).filter(([id]) => !drop.has(id)))
-  const out = { ...state, finished, resultsBy, retries, ask: null, sketchWait: null, boxes: [], opened: null, said: null, results: state.resultsBy ? mergeResults(finished, resultsBy) : state.results }
+  // (F245 fix 3: nor a reply waiting for its ruling, nor an ask-back — the step starts again clean)
+  const out = { ...state, finished, resultsBy, retries, ask: null, sketchWait: null, boxes: [], opened: null, said: null, reply: null, askedBack: null, results: state.resultsBy ? mergeResults(finished, resultsBy) : state.results }
   // (F241: a step taken off loses what it kept across "again")
   if (state.againKept) out.againKept = Object.fromEntries(Object.entries(state.againKept).filter(([id]) => !drop.has(id)))
   // A skipped step taken off the finished list runs for real next time.
@@ -1132,7 +1133,7 @@ export function isPersonDeclining(res) {
 
 // ---- Asking only through the question box (F228 task 3; discover-live-review-2026-11-09.md S3 and #20b) ----
 // Every live talk step is told this, whatever its craft note says.
-export const ASK_RULE = 'Asking: every question to the creative goes through AskUserQuestion (their own words go in its "Other"). Never ask anything in plain text: the creative doesn\'t see it as a question and the run waits (a live run stalled 18 minutes on one). Nothing they must read goes in plain text in the same turn as the question box: the box covers it. Put it inside the question or the options\' descriptions, with at most one short line before the box. A turn of a talk step ends only with the box answered and more to do, or with step_done. Options: only real answers, two is fine, never filler. Never an option that only means "I\'ll type or paste it" (picking an option ends the question with nothing typed). Links, notes or any long text: never the box — ask in one short line as your whole reply and end your turn; their next chat message is the answer: every link or path in it is material, one item each; "never mind" means none. (The box\'s own "Type something." field is easy to miss and paste doesn\'t reach it until it\'s selected — live look 2026-11-10.) Anything that asks them to put files in this folder gives the folder\'s full path, so they can find it. If the creative closes the box without an answer (Esc, or "Type something." sent empty — the same thing to you), write ONE short line: "Nothing came through. Paste it as your next message, or say carry on." and end your turn; their next message is the answer. Never repeat it.'
+export const ASK_RULE = 'Asking: every question to the creative goes through AskUserQuestion (their own words go in its "Other"). Never ask anything in plain text: the creative doesn\'t see it as a question and the run waits (a live run stalled 18 minutes on one). Nothing they must read goes in plain text in the same turn as the question box: the box covers it. Put it inside the question or the options\' descriptions, with at most one short line before the box. A turn of a talk step ends only with the box answered and more to do, or with step_done. Options: only real answers, two is fine, never filler. Never an option that only means "I\'ll type or paste it" (picking an option ends the question with nothing typed). Links, notes or any long text: never the box — ask in one short line as your whole reply and end your turn; their next chat message is the answer: every link or path in it is material, one item each; "never mind" means none. (The box\'s own "Type something." field is easy to miss and paste doesn\'t reach it until it\'s selected — live look 2026-11-10.) Anything that asks them to put files in this folder gives the folder\'s full path, so they can find it. If the creative closes the box without an answer (Esc, or "Type something." sent empty — the same thing to you), write ONE short line: "Nothing came through. Paste it as your next message, or say carry on." and end your turn; their next message is the answer. Never repeat it. Judge every reply before you use it (F245): an answer, a correction, or asked back — a question back, "I don\'t understand", "what am I answering?". Asked back is no answer: store nothing from it, rethink what you asked, answer them in your own words showing the thing it is about, and ask again in new words; never the same question restated.'
 export const MAX_NUDGES = 2
 
 // The question a message asks in plain text (one of its last lines ending in "?"), or null.
@@ -1338,6 +1339,196 @@ export function answerText(res) {
     if (v && typeof v === 'object') { const t = answerText(v); if (t) return t }
   }
   return JSON.stringify(res)
+}
+
+// ---- F245: a reply that asks back is not an answer (Sirius Smugglers, Design 3.2 The Rulebook, 2026-12-07: "what
+// question am I answering?" typed into a bare "Is that right?" was stored as the answer, twice, and Claude's reworded
+// box was refused. Muzzy: "you're on rails, when I want you to be on rails with a flexible brain.") Every reply in the
+// creative's own words is sorted by Claude before the engine stores it: an answer, a correction, or asked back (a
+// question, "I don't understand", "what am I answering?"). The engine holds the reply until the ruling comes: the
+// sorting is judgement, the hold is code. A picked option is one of the script's own answers, so the engine sorts it
+// itself (ruling "option"): an answer by construction. ----
+export const RULINGS = ['answer', 'correction', 'asked back']
+export const ASKED_BACK = 'asked back'
+// The longest question of Claude's own a reworded box takes (the thing it checks is shown beside it, on top of this).
+export const REWORD_MAX = 400
+
+// What came back for each box asked: [{ line, text, option }]. option: one of the box's own options was picked (its
+// label, or "label — description"; for "pick any", every part a label). Anything else is their own words. A reply the
+// engine can't read for a box is their words too (held for a ruling, never taken as an answer).
+// asked = the boxes this call asked ({ id, box }); questions = AskUserQuestion's input.questions; res = its result.
+export function boxReplies(asked, questions, res) {
+  const t = answerText(res)
+  const list = Array.isArray(asked) ? asked : []
+  const qs = Array.isArray(questions) ? questions : []
+  const raw = list.map(b => {
+    const q = qs.find(x => x && plainWords(x.question) === plainWords(b.box && b.box.question))
+    return String(q ? q.question : (b.box && b.box.question) || '')
+  })
+  // (F245 fix 6: a box that shows what it checks has a question of several lines, and how Claude Code echoes it isn't
+  // known — as written, with its line breaks run into spaces, or with them written "\n". Read it as written when every
+  // question is found that way; else read the whole reply with line breaks and spacing evened out, both sides.)
+  const find = (text, q) => (q ? text.indexOf(`"${q}"="`) : -1)
+  let text = t
+  let qsAt = raw
+  if (raw.some(q => find(t, q) < 0)) {
+    const flat = s => String(s).replace(/\\n/g, ' ').replace(/\s+/g, ' ')
+    text = flat(t)
+    qsAt = raw.map(flat)
+  }
+  const at = qsAt.map(q => find(text, q))
+  return list.map((b, i) => {
+    if (at[i] < 0) return { line: b.id, question: raw[i], text: t.trim(), option: false }
+    const from = at[i] + qsAt[i].length + 4
+    const after = at.filter(x => x > at[i])
+    let v
+    if (after.length) v = text.slice(from, Math.min(...after)).replace(/"\s*,?\s*$/, '')
+    else { const rest = text.slice(from); const j = rest.lastIndexOf('"'); v = j >= 0 ? rest.slice(0, j) : rest }
+    v = v.trim()
+    const opts = (b.box && b.box.options) || []
+    const isLabel = x => opts.some(o => plainWords(o.label) === plainWords(x) || plainWords(`${o.label} — ${o.description}`) === plainWords(x))
+    const option = !!v && (isLabel(v) || (!!(b.box && b.box.multiSelect) && allLabels(plainWords(v), opts.map(o => plainWords(o.label)))))
+    return { line: b.id, question: raw[i], text: v, option }
+  })
+}
+// (F245 fix 7) "Pick any" answers: the picked labels joined with ", ". A label may hold a comma itself ("Art, music"),
+// so the answer is read label by label, whole labels only, never split on its commas.
+function allLabels(s, labels) {
+  if (!s) return false
+  return labels.filter(Boolean).some(l => s === l || (s.startsWith(`${l},`) && allLabels(s.slice(l.length + 1).trim(), labels)))
+}
+export const needsRuling = replies => (Array.isArray(replies) ? replies : []).some(r => !r.option)
+
+// A ruling as Claude sends it: one of RULINGS for the whole reply, or { "<line>": ruling } for each of its lines.
+// Returns { byLine } or { why }.
+export function readRuling(reply, ruling) {
+  if (!reply || !Array.isArray(reply.lines) || !reply.lines.length) return { why: 'BMUZ engine: no reply waits for a ruling here. Carry on with the step.' }
+  const norm = v => String(v ?? '').trim().toLowerCase().replace(/[-_\s]+/g, ' ').replace(/^askedback$/, ASKED_BACK)
+  const bad = v => `BMUZ engine: a ruling is "answer" (it answers the question), "correction" (it corrects what was shown) or "asked back" (a question, "I don't understand", "what am I answering?": it answers nothing), not ${JSON.stringify(v)}.`
+  if (ruling && typeof ruling === 'object' && !Array.isArray(ruling)) {
+    const byLine = {}
+    for (const [line, v] of Object.entries(ruling)) {
+      if (!reply.lines.includes(line)) return { why: `BMUZ engine: "${line}" isn't a line of the reply that waits (${reply.lines.map(l => `"${l}"`).join(', ')}).` }
+      if (!RULINGS.includes(norm(v))) return { why: bad(v) }
+      byLine[line] = norm(v)
+    }
+    const left = reply.lines.filter(l => !byLine[l])
+    if (left.length) return { why: `BMUZ engine: rule every line of the reply: ${left.map(l => `"${l}"`).join(', ')} has no ruling.` }
+    return { byLine }
+  }
+  if (!RULINGS.includes(norm(ruling))) return { why: bad(ruling) }
+  return { byLine: Object.fromEntries(reply.lines.map(l => [l, norm(ruling)])) }
+}
+
+// While a reply waits for its ruling, nothing may store it or move past it: no box, no line, no write, no step_done.
+// The ruling itself (say with "ruling") and reading pass. Returns the refusal's words, or null.
+export function rulingHold(state, tool, input = {}) {
+  const r = state && state.reply
+  if (!r || state.status !== 'working' || r.step !== state.current) return null
+  if (tool === SAY_TOOL && input && input.ruling !== undefined) return null
+  if (![SAY_TOOL, ENGINE_TOOL, 'AskUserQuestion', ...WRITE_TOOLS].includes(tool)) return null
+  return `BMUZ engine: the creative's reply to ${r.lines.map(l => `"${l}"`).join(', ')} isn't sorted yet, so nothing is stored and nothing moves on. Rule it first: ${SAY_TOOL} with {"ruling": "answer" | "correction" | "asked back"} (a "line" may come in the same call).`
+}
+
+// What Claude is told beside a reply in their own words (the creative never sees it).
+export function rulingNote(reply) {
+  const words = String(reply && reply.text || '')
+  const links = reply && reply.lines && reply.lines.includes(LINKS_LINE)
+  return `BMUZ engine: the creative answered ${reply.lines.map(l => `"${l}"`).join(', ')} in their own words: "${plainWords(words).slice(0, 200)}${plainWords(words).length > 200 ? '…' : ''}". Nothing is stored yet. Judge it before anything else, then call ${SAY_TOOL} with {"ruling": …}: "answer" (it answers the question), "correction" (it corrects what you showed), or "asked back" (a question back, "I don't understand", "what am I answering?": it answers nothing). Asked back: nothing is stored as their answer and the step stays open; ${reply.via === 'box' || reply.box ? `in the same call you may ask the same box again reworded — "line", "slots" and "reword": your own question, naming and showing the thing it is about (the options stay the script's)` : 'reply in your own words, short, showing the thing it is about, and end your turn: the question stays open and their next message is the answer'}.${links ? ' (This is the ask for links: an answer\'s links and paths are their material, one item each; "never mind" means none.)' : ''}`
+}
+
+// The ruling applied: the lines answered (stored by the caller, in the journal) and the lines asked back (nothing
+// stored; a box line may then be reworded; a free question or a wait is open again). Returns { state, answered,
+// askedBack: [{ line, words }] }.
+export function applyRuling(state, ruling) {
+  const reply = state && state.reply
+  const read = readRuling(reply, ruling)
+  if (read.why) return { state, answered: [], askedBack: [], why: read.why }
+  const answered = reply.lines.filter(l => read.byLine[l] !== ASKED_BACK)
+  const back = reply.lines.filter(l => read.byLine[l] === ASKED_BACK)
+  const wordsOf = line => {
+    const r = (reply.replies || []).find(x => x.line === line)
+    return String(r ? r.text : reply.text || '').trim()
+  }
+  // (F245 fix 2: each box is its line AND what it is about — its key, boxKey — so "Is Hidden information right?" asked
+  // back is cleared only by that box answered, never by "Is Keywords right?")
+  const keyOf = line => {
+    const b = (reply.asked || []).find(x => x.id === line)
+    return String((b && b.key) || reply.key || '')
+  }
+  const answeredBoxes = answered.map(line => ({ line, key: keyOf(line) }))
+  const kept = clearAskedBack(state, answeredBoxes)
+  const items = kept.askedBack && kept.askedBack.step === reply.step ? [...kept.askedBack.items] : []
+  // (a box line — asked in a box, or a box opened as "Chat about this" — is reworded; a free question or a wait opens again)
+  const boxLine = !reply.ask || !!reply.box
+  // (asked back again on the same box: one record, with their latest words)
+  if (boxLine) for (const line of back) {
+    const i = items.findIndex(x => x.line === line && x.key === keyOf(line))
+    const item = { line, key: keyOf(line), words: wordsOf(line) }
+    if (i >= 0) items[i] = item
+    else items.push(item)
+  }
+  const next = { ...state, reply: null, askedBack: items.length ? { step: reply.step, items } : null }
+  if (back.length && !boxLine && reply.ask) next.ask = reply.ask
+  return { state: next, answered, answeredBoxes, askedBack: back.map(line => ({ line, words: wordsOf(line) })), byLine: read.byLine }
+}
+
+// (F245 fix 2) What a box is about, as a key: its question in the script's words with its slots filled, without what
+// it shows (a section whose lines changed after "Change something" is still the same box). rendered = renderLine's.
+export function boxKey(rendered) {
+  const s = plainWords(rendered && (rendered.ask ?? (rendered.box && rendered.box.question)) || '').toLowerCase()
+  let h = 5381
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0
+  return h.toString(36)
+}
+
+// The box lines of the step running now that the creative asked back and haven't answered since.
+export function askedBackOpen(state) {
+  const a = state && state.askedBack
+  return a && a.step === state.current && Array.isArray(a.items) ? [...new Set(a.items.map(x => x.line))] : []
+}
+// The ask-back on record for this box (its line and key) in the step running now, or null.
+export function askedBackFor(state, line, key) {
+  const a = state && state.askedBack
+  return (a && a.step === state.current && Array.isArray(a.items) && a.items.find(x => x.line === line && x.key === String(key || ''))) || null
+}
+// Boxes answered (a picked option, or a ruled answer — [{ line, key }]): no longer asked back.
+export function clearAskedBack(state, boxes) {
+  const a = state && state.askedBack
+  if (!a || !Array.isArray(a.items)) return state
+  const left = a.items.filter(x => !(boxes || []).some(b => b && b.line === x.line && String(b.key || '') === x.key))
+  return { ...state, askedBack: left.length ? { ...a, items: left } : null }
+}
+// step_done while a box is asked back: the step stays open until it is asked again and answered.
+export function askedBackHold(state) {
+  const open = askedBackOpen(state)
+  if (!open.length) return null
+  const first = state.askedBack.items[0]
+  return `BMUZ engine: the creative asked back on ${open.map(l => `"${l}"`).join(', ')} ("${String(first.words).slice(0, 120)}"), so it isn't answered and the step isn't finished. Ask it again with its question reworded ({"line": "${first.line}", "slots": {…} as before, "reword": "<your question>"}) and take their answer first.`
+}
+
+// The reworded box (F245 task 2): Claude's own question in place of the script's, with what the box checks still shown
+// as the script places it; header, options (labels and descriptions, in order) and "pick any" stay the script's, word
+// for word — the engine reads its answers by them (a "next, …" pick, a gate's approve, a line that follows), and no
+// code can check that reworded options mean the same. rendered = renderLine's box result. Returns { box } or { why }.
+export function rewordBox(rendered, reword) {
+  const w = String(reword ?? '').trim()
+  if (!w) return { why: 'BMUZ engine: "reword" is the question in your own words: naming and showing what it is about.' }
+  if (w.length > REWORD_MAX) return { why: `BMUZ engine: the reworded question is too long (${w.length} characters; at most ${REWORD_MAX}). Keep it to the question and what it is about: what the box checks is shown with it already.` }
+  const ask = rendered.ask ?? rendered.box.question
+  // (F245 fix 5: case, punctuation and the shown thing pasted in don't make new words)
+  const bare = s => plainWords(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  const own = rendered.show ? bare(w).replace(bare(rendered.show), ' ').replace(/\s+/g, ' ').trim() : bare(w)
+  if (own === bare(ask) || bare(w) === bare(rendered.box.question)) return { why: 'BMUZ engine: that is the script\'s question in the same words. They asked back because it didn\'t say what it is about: restating it won\'t help. Ask it your own way, naming and showing the thing.' }
+  const show = rendered.show || ''
+  const question = show && !plainWords(w).includes(plainWords(show)) ? withShown(w, show, rendered.showFirst) : w
+  return { box: { ...rendered.box, question } }
+}
+
+// The engine's message when a turn ends with a reply still unsorted. null once MAX_NUDGES are used.
+export function rulingNudge(step, reply, n = 0) {
+  if (n >= MAX_NUDGES || !reply) return null
+  return `BMUZ engine — this message comes from the BMUZ engine, not the creative (step "${step.id}"). ${rulingNote(reply)}`
 }
 
 // Plan mode's own moves: loading and calling ExitPlanMode, and writing its plan file
@@ -1583,6 +1774,8 @@ export function finish(state, step, result) {
     said: null, // (the lines this step handed out, for its "must")
     waitFor: null, // (F236: what a wait in this step would wait for, and the box answered last)
     lastBox: null,
+    reply: null, // (F245 fix 3: nor a reply waiting for its ruling, nor an ask-back — a wrap-up ends the step too)
+    askedBack: null,
     back: state.back && state.back.step === step.id ? null : state.back || null,
     current: null,
     status: 'idle',
@@ -1635,7 +1828,10 @@ export function begin(state, step, now) {
   const status = step.kind === 'gate' ? 'waiting' : 'working'
   // (the script lines handed out in this step, for its "must"; a restart of the same step keeps them)
   const said = state.said && state.said.step === step.id ? state.said : { step: step.id, lines: [] }
-  return { ...state, current: step.id, status, startedAt: now, said }
+  // (F245: a reply waiting for its ruling and a box asked back belong to their step; another step starts without them)
+  const reply = state.reply && state.reply.step === step.id ? state.reply : null
+  const askedBack = state.askedBack && state.askedBack.step === step.id ? state.askedBack : null
+  return { ...state, current: step.id, status, startedAt: now, said, ...(reply || state.reply ? { reply } : {}), ...(askedBack || state.askedBack ? { askedBack } : {}) }
 }
 
 // A talk step's "must" lines not handed out yet (state.said): step_done is refused, naming them, until each was said
@@ -1883,12 +2079,15 @@ export function parseScript(text) {
       // "header:" line; every question is a box now, so a free line's words move into the box as they were)
       let inQuestion = false
       for (const l of body.split('\n')) {
-        const more = inQuestion && !/^(header:|many:|- )/.test(l)
+        const more = inQuestion && !/^(header:|many:|show:|- )/.test(l)
         if (!more) inQuestion = false
         if (more) box.question = `${box.question}\n${l}`
         else if (/^\?\s/.test(l)) { box.question = l.slice(2).trim(); inQuestion = true }
         else if (/^header:\s*/.test(l)) box.header = l.replace(/^header:\s*/, '').trim()
         else if (/^many:\s*yes\s*$/.test(l)) box.many = true
+        // (F245, B014: a check box carries what it checks — "show: {lines}", its slots required — shown with the
+        // question: above it when written before the "?" line, below it when after; kept as it is when the box is reworded)
+        else if (/^show:/.test(l)) { box.show = l.replace(/^show:\s*/, '').trim(); box.showFirst = !box.question }
         else if (/^- /.test(l)) {
           const m = l.slice(2).match(/^(?:\[(if|each) (\w+)\]\s+)?(.*?)(?: — (.*))?$/)
           box.options.push({ label: m[3].trim(), description: (m[4] || '').trim(), ...(m[1] ? { [m[1]]: m[2] } : {}) })
@@ -1896,10 +2095,11 @@ export function parseScript(text) {
           // (F236: the step card's parts, before the question: what just happened, what to open, the one thing to do)
           const k = l.match(/^(done|try|todo):/)[1]
           box.card = { ...(box.card || {}), [k]: l.slice(k.length + 1).trim() }
-        } else if (l.trim()) problems.push(`box "${cur.id}": the line "${l.slice(0, 60)}" isn't "done:", "try:", "todo:" (the card, before the question), "? question", "header:", "many: yes" or "- option"`)
+        } else if (l.trim()) problems.push(`box "${cur.id}": the line "${l.slice(0, 60)}" isn't "done:", "try:", "todo:" (the card, before the question), "? question", "show:", "header:", "many: yes" or "- option"`)
       }
       box.question = box.question.replace(/^\n+|\s+$/g, '')
       if (!box.question) problems.push(`box "${cur.id}" has no "? question" line`)
+      if (box.show === '') problems.push(`box "${cur.id}": "show:" names nothing (the slot it shows, like "show: {lines}")`)
       if (!box.header || box.header.length > 12) problems.push(`box "${cur.id}" needs a "header:" of 12 characters at most`)
       if (!box.options.length) problems.push(`box "${cur.id}" has no options`)
       if (box.options.filter(o => !o.if && !o.each).length > 4) problems.push(`box "${cur.id}" has more than 4 options`)
@@ -2036,6 +2236,9 @@ export function renderLine(script, id, slots = {}) {
   }
   const q = fillTemplate(line.box.question, s, nested)
   if (q.missing) return { error: `box "${id}" needs ${q.missing.map(n => `{${n}}`).join(', ')} in "slots"` }
+  // (F245, B014: what a check box checks is part of it — the box is refused without it)
+  const shown = line.box.show ? fillTemplate(line.box.show, s, nested) : null
+  if (shown && shown.missing) return { error: `box "${id}" needs ${shown.missing.map(n => `{${n}}`).join(', ')} in "slots": what it checks, shown in the box` }
   const options = []
   for (const o of line.box.options) {
     if (o.if && !filled(s[o.if])) continue
@@ -2057,7 +2260,15 @@ export function renderLine(script, id, slots = {}) {
   if (h.missing) return { error: `box "${id}" needs ${h.missing.map(n => `{${n}}`).join(', ')} in "slots" (its header)` }
   const card = line.box.card ? renderStepCard(line.box.card, s, nested) : null
   if (card && card.missing) return { error: `box "${id}" needs ${card.missing.map(n => `{${n}}`).join(', ')} in "slots" (its card)` }
-  return { id, kind: 'box', box: { question: q.text.trim(), header: boxHeader(h.text), multiSelect: line.box.many, options }, ...(card && card.text ? { card: card.text } : {}) }
+  const ask = q.text.trim()
+  const show = shown ? shown.text.trim() : ''
+  return { id, kind: 'box', box: { question: withShown(ask, show, line.box.showFirst), header: boxHeader(h.text), multiSelect: line.box.many, options }, ...(card && card.text ? { card: card.text } : {}), ...(show ? { ask, show, showFirst: !!line.box.showFirst } : {}) }
+}
+
+// (F245) A box's question with what it checks: above it or below it, as the script writes it.
+function withShown(ask, show, first) {
+  if (!show) return ask
+  return first ? `${show}\n${ask}` : `${ask}\n${show}`
 }
 
 // ---- F236: the step card — BMUZ hands back with a card (Muzzy 2026-11-15: "the way you layout Done: You'll See:, Try
@@ -2122,7 +2333,7 @@ export function boxProblem(pending, questions) {
       const want = (pending || []).filter(b => !used.includes(b.id + '#' + b.n))
       return { why: want.length
         ? `BMUZ engine: the question "${String(q && q.question).slice(0, 120)}" isn't the script's. Ask exactly the box the engine gave you: ${JSON.stringify(want[0].box)}`
-        : `BMUZ engine: every question box in this step comes from the script: call ${SAY_TOOL} with the box's line id first, then ask exactly the box it returns.` }
+        : `BMUZ engine: every question box in this step comes from the script: call ${SAY_TOOL} with the box's line id first, then ask exactly the box it returns. (To ask it in your own words, the creative must have asked back on it: rule their reply "asked back", then say the line with "reword".)` }
     }
     const labels = (q.options || []).map(o => plainWords(o && o.label))
     const descs = (q.options || []).map(o => plainWords(o && o.description))
@@ -2415,7 +2626,7 @@ export function gateWords(step, script, vars = {}) {
 }
 
 // Every live talk step with script lines is told this, in place of ASK_RULE.
-export const SCRIPT_RULE = `The script: this step's fixed lines are BMUZ's own words, word for word, from its script. Never write one yourself and never reword one. To say a line, call ${SAY_TOOL} with {"line": "<id>", "slots": {…}} (a list of ids says several at once); it returns the exact words and what to do next. A line with an {example} slot gets one or two short examples from THIS game's own parts, and a list slot is a JSON list (bullet points), never a run of semicolons. Every question is a question box (F235): a "box" line returns the box to ask with AskUserQuestion, exactly as given (the engine refuses any other box). Claude Code adds "Type something." for a short typed answer and "Chat about this" for a long or pasted one; when they pick "Chat about this", the engine tells you what to write and takes their next chat message as the answer. A box that comes back with a "say" beside it (a step card: Done · Try it · Your to-do, F236): write that text exactly, then ask the box, in the same message. An option that says "next, tell me …" picked: call ${SAY_TOOL} {"wait": true} and end your turn; their next message says it (a wait says what it waits for, so it is refused when nothing they picked says "next, …"). An option "Show me your take" picked: draft it from the game so far (your reading, never quoted as their words) and show it; where the step has a box to check it (any.keep, a "… ok" box), ask that box, else carry on with it. (A "free" line, where one is left, is your whole reply, then end your turn; the creative's next chat message is the answer.) Between lines you may add one short sentence of your own only where the script has nothing to say (an example, a pointer to their own words); never a question in plain text. If the creative closes a box without an answer, write ONE short line: "Nothing came through. Paste it as your next message, or say carry on." and end your turn.`
+export const SCRIPT_RULE = `The script: this step's fixed lines are BMUZ's own words, word for word, from its script. Never write one yourself and never reword one. To say a line, call ${SAY_TOOL} with {"line": "<id>", "slots": {…}} (a list of ids says several at once); it returns the exact words and what to do next. A line with an {example} slot gets one or two short examples from THIS game's own parts, and a list slot is a JSON list (bullet points), never a run of semicolons. Every question is a question box (F235): a "box" line returns the box to ask with AskUserQuestion, exactly as given (the engine refuses any other box). Claude Code adds "Type something." for a short typed answer and "Chat about this" for a long or pasted one; when they pick "Chat about this", the engine tells you what to write and takes their next chat message as the answer. A box that comes back with a "say" beside it (a step card: Done · Try it · Your to-do, F236): write that text exactly, then ask the box, in the same message. An option that says "next, tell me …" picked: call ${SAY_TOOL} {"wait": true} and end your turn; their next message says it (a wait says what it waits for, so it is refused when nothing they picked says "next, …"). An option "Show me your take" picked: draft it from the game so far (your reading, never quoted as their words) and show it; where the step has a box to check it (any.keep, a "… ok" box), ask that box, else carry on with it. (A "free" line, where one is left, is your whole reply, then end your turn; the creative's next chat message is the answer.) Between lines you may add one short sentence of your own only where the script has nothing to say (an example, a pointer to their own words); never a question in plain text. If the creative closes a box without an answer, write ONE short line: "Nothing came through. Paste it as your next message, or say carry on." and end your turn. Judge every reply first (F245): the script fixes WHAT must be settled, not the words it is asked in. A picked option is an answer; a reply in their own words (typed in the box, after "Chat about this", or as their next message) comes back unsorted, and nothing is stored until you rule it with ${SAY_TOOL} {"ruling": "answer" | "correction" | "asked back"} — asked back is a question back, "I don't understand", "what am I answering?": it answers nothing. Then rethink: they couldn't tell what you were asking. For a box, ask the same line again reworded — {"line": "<id>", "slots": {…}, "reword": "<your own question>"} (it may ride on the ruling's call): name and show the thing it is about; the options and what the box shows stay the script's. Never the same words restated. For a free question or a wait, answer them in your own words, short, and end your turn: it stays open.`
 
 // The step's lines as its prompt lists them: id, kind, slots and the first words.
 export function linesList(script, ids) {
@@ -2423,7 +2634,7 @@ export function linesList(script, ids) {
     const l = script && script.lines[id]
     if (!l) return `- ${id}: (missing from the script)`
     const words = l.kind === 'box' ? l.box.question : l.text
-    const slots = [...new Set([...slotNames(l.kind === 'box' ? [l.box.question, ...l.box.options.map(o => `${o.label} ${o.description}`)].join(' ') : l.text), ...(l.kind === 'box' ? l.box.options.filter(o => o.each || o.if).map(o => o.each || o.if) : [])])]
+    const slots = [...new Set([...slotNames(l.kind === 'box' ? [l.box.question, l.box.show || '', ...l.box.options.map(o => `${o.label} ${o.description}`)].join(' ') : l.text), ...(l.kind === 'box' ? l.box.options.filter(o => o.each || o.if).map(o => o.each || o.if) : [])])]
     return `- ${id} (${l.kind}${slots.length ? `; slots: ${slots.join(', ')}` : ''}): "${plainWords(words).slice(0, 90)}${plainWords(words).length > 90 ? '…' : ''}"`
   }).join('\n')
 }
