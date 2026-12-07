@@ -65,7 +65,7 @@ Steps: 1. Claude Code 2.1.337 (pin is 2.1.333) 2. claude plugin test plugin at e
 Steps: 1. Design, The Rulebook, sections step 2. Ask an edge-case box (design.rulebook.edge) 3. Read the option "Show me your take" · Expected: An option that plainly offers a suggestion, e.g. "Hear Claude's suggestion" or "BMUZ's suggestion" · Actual: "Show me your take" reads like the creative's own answer; Muzzy: "is this meant to look like my answer, telling you to show me your take? It's confusing. It should say, Hear Claude's suggestion or BMUZ's suggestion." · How often: every time
 <!-- /bmuz bug:b013 -->
 
-### B014 · P2 · open · found 2026-12-07 in Sirius Smugglers, Design · 2 of 10 · The Rulebook
+### B014 · P1 · open · found 2026-12-07 in Sirius Smugglers, Design · 2 of 10 · The Rulebook
 <!-- bmuz bug:b014 · 79bc3c55 -->
 "Is that right?" box doesn't say what it's checking
 Steps: 1. Design, The Rulebook, sections step 2. A section is shown (design.rulebook.section), then the box design.rulebook.ok comes in the next turn 3. The box covers the section text and only says "Is that right?" · Expected: The box names what it checks and shows it, e.g. \"Is Hidden information right? Your hand is hidden; face-down Planet cards hidden until revealed; face up is open.\" · Actual: The box says only \"Is that right?\"; Muzzy: \"what question am I answering? reframe the question. you're waiting because you didn't ask anything.\" and \"you're reading a script without doing any actual thinking.\" · How often: every time
