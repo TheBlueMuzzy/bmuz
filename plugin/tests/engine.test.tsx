@@ -4787,3 +4787,63 @@ test('F245: a turn that ends with a reply still unsorted is told to rule it (a g
   expect(prompts[prompts.length - 1]).toMatch(/BMUZ engine[\s\S]*"ruling"/)
   expect(answersFor(w, 'design.rulebook.ok')).toHaveLength(0)
 })
+
+// ---- F245 fix pass (review of 70c8574..b72351e) ----
+test('F245 fix 1: "Did it answer?" asked back can be asked again reworded — the guards that let it through the first time let the reword through (no soft lock)', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => typedBack(e.questions[0].question, 'answer which question? I never saw one'))
+  const s = sendWorld(on)
+  await start($, true)
+  const card: any = await $.tool.call({ tool: SAY, line: 'design.sketch.played', slots: SEND_SLOTS, tool_use_id: 'toolu_card' } as any)
+  await s.settle()
+  await $.turn.complete({ answer: said(card).say, durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  await s.press('SENT {"sketch":"S02","values":{"now":{"Button size":81},"presets":[]}}')
+  expect(refused(await $.tool.call({ tool: SAY, line: 'design.sketch.got', slots: { sketch: 'S02', values: 'Button size 81' } } as any))).toBe(false)
+  const box = boxOf(await $.tool.call({ tool: SAY, line: 'design.sketch.answered', slots: { sketch: 'S02' } } as any))
+  await askBox($, box)
+  const re: any = await $.tool.call({ tool: SAY, ruling: 'asked back', line: 'design.sketch.answered', slots: { sketch: 'S02' }, reword: 'S02, the action picker: playing it, did picking an action feel quick?' } as any)
+  expect(refused(re)).toBe(false)
+  expect(boxOf(re).question).toMatch(/^S02, the action picker/)
+  expect(boxOf(re).options.map((o: any) => o.label)).toEqual(box.options.map((o: any) => o.label))
+})
+
+test('F245 fix 2: asking back on one section is cleared only by that section — the next section is asked as written, and its answer leaves the first one open', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  let reply: any = null
+  on('tool.call', { tool: 'AskUserQuestion' }, () => reply)
+  const { w } = rbWorld(on)
+  await start($, true)
+  const hidden = boxOf(await $.tool.call({ tool: SAY, line: 'design.rulebook.ok', slots: RB_SLOTS } as any))
+  reply = typedBack(hidden.question, SIRIUS_REPLIES[0])
+  await askBox($, hidden)
+  expect(refused(await $.tool.call({ tool: SAY, ruling: 'asked back' } as any))).toBe(false)
+  const KW = { section: 'Keywords', lines: ['Seed: a card you plant', 'Bloom: a seed that scores'] }
+  // another section is not the box they asked back on: asked in the script's words, and no reword for it
+  expect(why(await $.tool.call({ tool: SAY, line: 'design.rulebook.ok', slots: KW, reword: 'Are these the words your players use?' } as any))).toMatch(/asked back/)
+  const kw: any = await $.tool.call({ tool: SAY, line: 'design.rulebook.ok', slots: KW } as any)
+  expect(refused(kw)).toBe(false)
+  reply = { result: `Your questions have been answered: "${boxOf(kw).question}"="Yes". You can now continue.` }
+  await askBox($, boxOf(kw))
+  // Hidden information is still asked back: the step can't end, and that box is still owed in other words
+  expect(why(await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no' } } as any))).toMatch(/asked back/)
+  expect(why(await $.tool.call({ tool: SAY, line: 'design.rulebook.ok', slots: RB_SLOTS } as any))).toMatch(/asked back/)
+  expect(refused(await $.tool.call({ tool: SAY, line: 'design.rulebook.ok', slots: RB_SLOTS, reword: 'Your Hidden information rules, below: do they match your game?' } as any))).toBe(false)
+  expect(events(w).filter((j: any) => j.ev === 'box.askedBack')).toHaveLength(1)
+})
+
+test('F245 fix 4: two boxes in one reply, one asked back: the answer stored for the other holds only its own words', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => ({ result: `The user answered: "${e.questions[0].question}"="what do you mean by secret? secret from who?", "${e.questions[1].question}"="Keep the rules' words". Read the answers carefully.` }))
+  const { w } = rbWorld(on)
+  await start($, true)
+  const r: any = await $.tool.call({ tool: SAY, line: ['design.rulebook.secret', 'design.rulebook.names'] } as any)
+  const boxes = JSON.parse(String(r.result)).boxes
+  await $.tool.call({ tool: 'AskUserQuestion', questions: boxes.map((b: any) => ({ question: b.question, header: b.header, multiSelect: false, options: b.options })) } as any)
+  expect(refused(await $.tool.call({ tool: SAY, ruling: { 'design.rulebook.secret': 'asked back', 'design.rulebook.names': 'answer' } } as any))).toBe(false)
+  const a = answersFor(w, 'design.rulebook.names')
+  expect(a).toHaveLength(1)
+  expect(a[0].lines).toEqual(['design.rulebook.names'])
+  expect(a[0].text).toContain(`"${boxes[1].question}"="Keep the rules' words"`)
+  expect(a[0].text).not.toMatch(/what do you mean by secret/)
+  expect(answersFor(w, 'design.rulebook.secret')).toHaveLength(0)
+})

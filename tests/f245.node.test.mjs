@@ -163,3 +163,55 @@ test('F245 (Sirius night): two "what question am I answering?" replies are both 
   assert.deepEqual(stored, [])
   assert.deepEqual(E.askedBackOpen(state), ['design.rulebook.ok'])
 })
+
+// ---- F245 fix pass (review of 70c8574..b72351e) ----
+test('F245 fix 2: an ask-back belongs to that box — its line and what it is about — so answering another section never clears it', () => {
+  const hidden = E.renderLine(script, 'design.rulebook.ok', { section: 'Hidden information', lines: LINES })
+  const keywords = E.renderLine(script, 'design.rulebook.ok', { section: 'Keywords', lines: ['Seed: a card you plant'] })
+  assert.notEqual(E.boxKey(hidden), E.boxKey(keywords))
+  // (the same section with its lines changed is the same box)
+  assert.equal(E.boxKey(hidden), E.boxKey(E.renderLine(script, 'design.rulebook.ok', { section: 'Hidden information', lines: ['Your hand is hidden.'] })))
+  const reply = { step: 'sections', lines: ['design.rulebook.ok'], via: 'box', text: 'x', replies: [{ line: 'design.rulebook.ok', text: 'what question am I answering?', option: false }], asked: [{ id: 'design.rulebook.ok', key: E.boxKey(hidden), box: hidden.box }] }
+  const back = E.applyRuling({ status: 'working', current: 'sections', reply }, 'asked back').state
+  assert.ok(E.askedBackFor(back, 'design.rulebook.ok', E.boxKey(hidden)))
+  assert.ok(!E.askedBackFor(back, 'design.rulebook.ok', E.boxKey(keywords)))
+  const other = E.clearAskedBack(back, [{ line: 'design.rulebook.ok', key: E.boxKey(keywords) }])
+  assert.deepEqual(E.askedBackOpen(other), ['design.rulebook.ok'])
+  assert.deepEqual(E.askedBackOpen(E.clearAskedBack(back, [{ line: 'design.rulebook.ok', key: E.boxKey(hidden) }])), [])
+})
+
+test('F245 fix 3: a finished step (a wrap-up too) and a step taken off leave no reply waiting and no ask-back behind', () => {
+  const st = { status: 'working', current: 'sections', finished: [], results: {}, retries: {}, reply: { step: 'sections', lines: ['design.rulebook.ok'], via: 'box', text: 'x' }, askedBack: { step: 'sections', items: [{ line: 'design.rulebook.ok', key: 'k', words: 'what?' }] } }
+  const done = E.finish(st, { id: 'sections' }, {})
+  assert.equal(done.reply ?? null, null)
+  assert.equal(done.askedBack ?? null, null)
+  const p = { steps: [{ id: 'sections', kind: 'talk' }, { id: 'ok', kind: 'gate', needs: ['sections'], approve: 'Yes', backTo: 'sections' }] }
+  const back = E.answerGate(p, { ...st, finished: ['sections'], current: 'ok', status: 'waiting' }, p.steps[1], 'No').state
+  assert.equal(back.reply ?? null, null)
+  assert.equal(back.askedBack ?? null, null)
+})
+
+test('F245 fix 5: the script\'s question in other case or with other punctuation is no reword, nor is it with the shown lines pasted in', () => {
+  const r = E.renderLine(script, 'design.rulebook.ok', { section: SIRIUS.section, lines: LINES })
+  for (const w of [r.ask.toUpperCase(), `${r.ask}!`, 'is hidden information right', `${r.ask.replace('?', '?!')}`, `${r.show}\n${r.ask}`]) assert.match(String(E.rewordBox(r, w).why), /same words/, w)
+})
+
+test('F245 fix 6: a check box\'s picked option is read as the option however Claude Code echoes its many-line question', () => {
+  const r = E.renderLine(script, 'design.rulebook.ok', { section: SIRIUS.section, lines: LINES })
+  assert.ok(r.box.question.includes('\n'))
+  const echoes = [r.box.question, r.box.question.replace(/\s*\n\s*/g, ' '), r.box.question.replace(/\n/g, '\n')]
+  for (const q of echoes) {
+    const got = E.boxReplies(asked('design.rulebook.ok', r.box), qs(r.box), { result: `Your questions have been answered: "${q}"="Yes". You can now continue with these answers in mind.` })
+    assert.deepEqual(got.map(x => [x.option, x.text]), [[true, 'Yes']], q.slice(0, 40))
+  }
+})
+
+test('F245 fix 7: "pick any" labels that hold commas are read whole', () => {
+  const box = { question: 'Which should be polished?', header: 'Polish', multiSelect: true, options: [{ label: 'Art, music', description: '' }, { label: 'Sound', description: '' }, { label: 'Menus', description: '' }] }
+  const read = v => E.boxReplies(asked('deliver.standins.box', box), qs(box), { result: `"Which should be polished?"="${v}".` })[0].option
+  assert.equal(read('Art, music, Sound'), true)
+  assert.equal(read('Art, music'), true)
+  assert.equal(read('Sound, Art, music'), true)
+  assert.equal(read('Art'), false)
+  assert.equal(read('Art, music, and the logo'), false)
+})

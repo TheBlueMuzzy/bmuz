@@ -468,7 +468,8 @@ function dropSteps(state, drop) {
   const finished = state.finished.filter(id => !drop.has(id))
   const resultsBy = Object.fromEntries(Object.entries(state.resultsBy || {}).filter(([id]) => !drop.has(id)))
   const retries = Object.fromEntries(Object.entries(state.retries || {}).filter(([id]) => !drop.has(id)))
-  const out = { ...state, finished, resultsBy, retries, ask: null, sketchWait: null, boxes: [], opened: null, said: null, results: state.resultsBy ? mergeResults(finished, resultsBy) : state.results }
+  // (F245 fix 3: nor a reply waiting for its ruling, nor an ask-back — the step starts again clean)
+  const out = { ...state, finished, resultsBy, retries, ask: null, sketchWait: null, boxes: [], opened: null, said: null, reply: null, askedBack: null, results: state.resultsBy ? mergeResults(finished, resultsBy) : state.results }
   // (F241: a step taken off loses what it kept across "again")
   if (state.againKept) out.againKept = Object.fromEntries(Object.entries(state.againKept).filter(([id]) => !drop.has(id)))
   // A skipped step taken off the finished list runs for real next time.
@@ -1364,20 +1365,37 @@ export function boxReplies(asked, questions, res) {
     const q = qs.find(x => x && plainWords(x.question) === plainWords(b.box && b.box.question))
     return String(q ? q.question : (b.box && b.box.question) || '')
   })
-  const at = raw.map(q => (q ? t.indexOf(`"${q}"="`) : -1))
+  // (F245 fix 6: a box that shows what it checks has a question of several lines, and how Claude Code echoes it isn't
+  // known — as written, with its line breaks run into spaces, or with them written "\n". Read it as written when every
+  // question is found that way; else read the whole reply with line breaks and spacing evened out, both sides.)
+  const find = (text, q) => (q ? text.indexOf(`"${q}"="`) : -1)
+  let text = t
+  let qsAt = raw
+  if (raw.some(q => find(t, q) < 0)) {
+    const flat = s => String(s).replace(/\\n/g, ' ').replace(/\s+/g, ' ')
+    text = flat(t)
+    qsAt = raw.map(flat)
+  }
+  const at = qsAt.map(q => find(text, q))
   return list.map((b, i) => {
-    if (at[i] < 0) return { line: b.id, text: t.trim(), option: false }
-    const from = at[i] + raw[i].length + 4
+    if (at[i] < 0) return { line: b.id, question: raw[i], text: t.trim(), option: false }
+    const from = at[i] + qsAt[i].length + 4
     const after = at.filter(x => x > at[i])
     let v
-    if (after.length) v = t.slice(from, Math.min(...after)).replace(/"\s*,?\s*$/, '')
-    else { const rest = t.slice(from); const j = rest.lastIndexOf('"'); v = j >= 0 ? rest.slice(0, j) : rest }
+    if (after.length) v = text.slice(from, Math.min(...after)).replace(/"\s*,?\s*$/, '')
+    else { const rest = text.slice(from); const j = rest.lastIndexOf('"'); v = j >= 0 ? rest.slice(0, j) : rest }
     v = v.trim()
     const opts = (b.box && b.box.options) || []
     const isLabel = x => opts.some(o => plainWords(o.label) === plainWords(x) || plainWords(`${o.label} — ${o.description}`) === plainWords(x))
-    const option = !!v && (isLabel(v) || (!!(b.box && b.box.multiSelect) && v.split(/,\s*/).every(isLabel)))
-    return { line: b.id, text: v, option }
+    const option = !!v && (isLabel(v) || (!!(b.box && b.box.multiSelect) && allLabels(plainWords(v), opts.map(o => plainWords(o.label)))))
+    return { line: b.id, question: raw[i], text: v, option }
   })
+}
+// (F245 fix 7) "Pick any" answers: the picked labels joined with ", ". A label may hold a comma itself ("Art, music"),
+// so the answer is read label by label, whole labels only, never split on its commas.
+function allLabels(s, labels) {
+  if (!s) return false
+  return labels.filter(Boolean).some(l => s === l || (s.startsWith(`${l},`) && allLabels(s.slice(l.length + 1).trim(), labels)))
 }
 export const needsRuling = replies => (Array.isArray(replies) ? replies : []).some(r => !r.option)
 
@@ -1432,33 +1450,61 @@ export function applyRuling(state, ruling) {
     const r = (reply.replies || []).find(x => x.line === line)
     return String(r ? r.text : reply.text || '').trim()
   }
-  const prev = state.askedBack && state.askedBack.step === reply.step ? { ...state.askedBack.lines } : {}
-  for (const l of answered) delete prev[l]
+  // (F245 fix 2: each box is its line AND what it is about — its key, boxKey — so "Is Hidden information right?" asked
+  // back is cleared only by that box answered, never by "Is Keywords right?")
+  const keyOf = line => {
+    const b = (reply.asked || []).find(x => x.id === line)
+    return String((b && b.key) || reply.key || '')
+  }
+  const answeredBoxes = answered.map(line => ({ line, key: keyOf(line) }))
+  const kept = clearAskedBack(state, answeredBoxes)
+  const items = kept.askedBack && kept.askedBack.step === reply.step ? [...kept.askedBack.items] : []
   // (a box line — asked in a box, or a box opened as "Chat about this" — is reworded; a free question or a wait opens again)
   const boxLine = !reply.ask || !!reply.box
-  if (boxLine) for (const l of back) prev[l] = wordsOf(l)
-  const next = { ...state, reply: null, askedBack: Object.keys(prev).length ? { step: reply.step, lines: prev } : null }
+  // (asked back again on the same box: one record, with their latest words)
+  if (boxLine) for (const line of back) {
+    const i = items.findIndex(x => x.line === line && x.key === keyOf(line))
+    const item = { line, key: keyOf(line), words: wordsOf(line) }
+    if (i >= 0) items[i] = item
+    else items.push(item)
+  }
+  const next = { ...state, reply: null, askedBack: items.length ? { step: reply.step, items } : null }
   if (back.length && !boxLine && reply.ask) next.ask = reply.ask
-  return { state: next, answered, askedBack: back.map(line => ({ line, words: wordsOf(line) })), byLine: read.byLine }
+  return { state: next, answered, answeredBoxes, askedBack: back.map(line => ({ line, words: wordsOf(line) })), byLine: read.byLine }
+}
+
+// (F245 fix 2) What a box is about, as a key: its question in the script's words with its slots filled, without what
+// it shows (a section whose lines changed after "Change something" is still the same box). rendered = renderLine's.
+export function boxKey(rendered) {
+  const s = plainWords(rendered && (rendered.ask ?? (rendered.box && rendered.box.question)) || '').toLowerCase()
+  let h = 5381
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0
+  return h.toString(36)
 }
 
 // The box lines of the step running now that the creative asked back and haven't answered since.
 export function askedBackOpen(state) {
   const a = state && state.askedBack
-  return a && a.step === state.current && a.lines ? Object.keys(a.lines) : []
+  return a && a.step === state.current && Array.isArray(a.items) ? [...new Set(a.items.map(x => x.line))] : []
 }
-// Lines answered (a picked option, or a ruled answer): no longer asked back.
-export function clearAskedBack(state, lines) {
+// The ask-back on record for this box (its line and key) in the step running now, or null.
+export function askedBackFor(state, line, key) {
   const a = state && state.askedBack
-  if (!a || !a.lines) return state
-  const left = Object.fromEntries(Object.entries(a.lines).filter(([l]) => !(lines || []).includes(l)))
-  return { ...state, askedBack: Object.keys(left).length ? { ...a, lines: left } : null }
+  return (a && a.step === state.current && Array.isArray(a.items) && a.items.find(x => x.line === line && x.key === String(key || ''))) || null
 }
-// step_done while a line is asked back: the step stays open until it is asked again and answered.
+// Boxes answered (a picked option, or a ruled answer — [{ line, key }]): no longer asked back.
+export function clearAskedBack(state, boxes) {
+  const a = state && state.askedBack
+  if (!a || !Array.isArray(a.items)) return state
+  const left = a.items.filter(x => !(boxes || []).some(b => b && b.line === x.line && String(b.key || '') === x.key))
+  return { ...state, askedBack: left.length ? { ...a, items: left } : null }
+}
+// step_done while a box is asked back: the step stays open until it is asked again and answered.
 export function askedBackHold(state) {
   const open = askedBackOpen(state)
   if (!open.length) return null
-  return `BMUZ engine: the creative asked back on ${open.map(l => `"${l}"`).join(', ')} ("${String(state.askedBack.lines[open[0]]).slice(0, 120)}"), so it isn't answered and the step isn't finished. Ask it again with its question reworded ({"line": "${open[0]}", "slots": {…}, "reword": "<your question>"}) and take their answer first.`
+  const first = state.askedBack.items[0]
+  return `BMUZ engine: the creative asked back on ${open.map(l => `"${l}"`).join(', ')} ("${String(first.words).slice(0, 120)}"), so it isn't answered and the step isn't finished. Ask it again with its question reworded ({"line": "${first.line}", "slots": {…} as before, "reword": "<your question>"}) and take their answer first.`
 }
 
 // The reworded box (F245 task 2): Claude's own question in place of the script's, with what the box checks still shown
@@ -1470,7 +1516,10 @@ export function rewordBox(rendered, reword) {
   if (!w) return { why: 'BMUZ engine: "reword" is the question in your own words: naming and showing what it is about.' }
   if (w.length > REWORD_MAX) return { why: `BMUZ engine: the reworded question is too long (${w.length} characters; at most ${REWORD_MAX}). Keep it to the question and what it is about: what the box checks is shown with it already.` }
   const ask = rendered.ask ?? rendered.box.question
-  if (plainWords(w) === plainWords(ask) || plainWords(w) === plainWords(rendered.box.question)) return { why: 'BMUZ engine: that is the script\'s question in the same words. They asked back because it didn\'t say what it is about: restating it won\'t help. Ask it your own way, naming and showing the thing.' }
+  // (F245 fix 5: case, punctuation and the shown thing pasted in don't make new words)
+  const bare = s => plainWords(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  const own = rendered.show ? bare(w).replace(bare(rendered.show), ' ').replace(/\s+/g, ' ').trim() : bare(w)
+  if (own === bare(ask) || bare(w) === bare(rendered.box.question)) return { why: 'BMUZ engine: that is the script\'s question in the same words. They asked back because it didn\'t say what it is about: restating it won\'t help. Ask it your own way, naming and showing the thing.' }
   const show = rendered.show || ''
   const question = show && !plainWords(w).includes(plainWords(show)) ? withShown(w, show, rendered.showFirst) : w
   return { box: { ...rendered.box, question } }
@@ -1725,6 +1774,8 @@ export function finish(state, step, result) {
     said: null, // (the lines this step handed out, for its "must")
     waitFor: null, // (F236: what a wait in this step would wait for, and the box answered last)
     lastBox: null,
+    reply: null, // (F245 fix 3: nor a reply waiting for its ruling, nor an ask-back — a wrap-up ends the step too)
+    askedBack: null,
     back: state.back && state.back.step === step.id ? null : state.back || null,
     current: null,
     status: 'idle',
