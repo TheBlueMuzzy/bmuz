@@ -174,6 +174,23 @@ test('5.3 Safety & Legal: no keys, every asset licensed, Beta and 1.0 named; a k
   assert.match(read(dir, D.SAY.safety), /✗ passwords or keys in the build: an API secret key in src\/keys\.js\n✗ not licensed for this use yet: public\/title\.png/)
 })
 
+// Security pass 2026-12-07: the same key shapes as the commit guard (GG6) — Stripe, Google, webhook secrets, GitHub's
+// fine-grained tokens. Fake keys built from pieces so this file never holds one whole.
+test('5.3 the key scan knows Stripe, Google, webhook and fine-grained GitHub keys', () => {
+  const keys = [
+    ['a Stripe live secret key', 'sk' + '_live_' + 'x9Y8'.repeat(6)],
+    ['a Google API key', 'AIza' + 'Sy' + 'b3C4d5'.repeat(6).slice(0, 33)],
+    ['a webhook signing secret', 'whsec' + '_' + 'q1W2e3'.repeat(5)],
+    ['a GitHub token', 'github' + '_pat_' + 'A1b2'.repeat(11)],
+  ]
+  for (const [what, key] of keys) {
+    const dir = garden()
+    writeFileSync(join(dir, 'src', 'keys.js'), `export const k = '${key}'\n`)
+    spawnSync('git', ['add', '-A'], { cwd: dir })
+    assert.deepEqual(D.secretsIn(dir).map(f => f.what), [what], what)
+  }
+})
+
 test('5.4 the build card: built, a link for you (the build on this machine) and one to share (STATE\'s Live link)', () => {
   const dir = garden({ port: 4321 })
   D.prep(dir, NOW)

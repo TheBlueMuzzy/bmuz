@@ -373,6 +373,11 @@ const SECRETS = [
   [/\bgh[pousr]_[A-Za-z0-9]{36,}/, 'a GitHub token'],
   [/\bsk-(?:ant-)?[A-Za-z0-9_-]{24,}/, 'an API secret key'],
   [/\bxox[abprs]-[A-Za-z0-9-]{10,}/, 'a Slack token'],
+  // security pass 2026-12-07: the same shapes the commit guard GG6 knows (~/.claude/config/bmuz/hooks/lib.mjs)
+  [/\bgithub_pat_[A-Za-z0-9_]{40,}/, 'a GitHub token'],
+  [/\b[rs]k_live_[A-Za-z0-9]{20,}/, 'a Stripe live secret key'],
+  [/\bwhsec_[A-Za-z0-9]{24,}/, 'a webhook signing secret'],
+  [/\bAIza[0-9A-Za-z_-]{35}/, 'a Google API key'],
   [/\b(?:password|passwd|secret|api[_-]?key|auth[_-]?token)\s*[:=]\s*['"][^'"\s]{12,}['"]/i, 'a password or key written in the code'],
 ]
 const TEXT_FILE = /\.(m?[jt]sx?|cjs|json|html?|css|md|txt|ya?ml|toml|env|ini|cfg|sh|ps1|py|cs)$|(^|\/)\.env(\.[\w-]+)?$/i
