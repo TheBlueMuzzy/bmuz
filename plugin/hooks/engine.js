@@ -1443,7 +1443,9 @@ export function judgeTool(p, state, call, opts = {}) {
   }
   if (call.agentId) {
     const ok = step.kind === 'flow' && (step.agentTools || []).includes(call.tool)
-    return ok ? { allow: true } : { allow: false, why: `BMUZ engine: a helper may not use ${call.tool} in step ${step.id}` }
+    if (!ok) return { allow: false, why: `BMUZ engine: a helper may not use ${call.tool} in step ${step.id}` }
+    const why = opts.dir && WRITE_TOOLS.includes(call.tool) ? helperWriteProblem(step, state.results || {}, opts.dir, call.input || {}) : null
+    return why ? { allow: false, why } : { allow: true }
   }
   if (call.tool === ENGINE_TOOL) {
     return step.kind === 'talk' ? { allow: true } : { allow: false, why: `BMUZ engine: step ${step.id} is a ${step.kind} step; the engine finishes it itself` }
@@ -1455,6 +1457,25 @@ export function judgeTool(p, state, call, opts = {}) {
   if (call.tool === SAY_TOOL) return step.kind === 'talk' && step.lines ? { allow: true } : { allow: false, why: `BMUZ engine: step ${step.id} has no script lines to say` }
   if ((step.tools || []).includes(call.tool)) return { allow: true }
   return { allow: false, why: `BMUZ engine: step ${step.id} (${step.kind}) may use only ${(step.tools || []).join(', ') || 'no tools'}; ${call.tool} is out of order` }
+}
+
+// Security pass gap 5 (prompt injection, 2026-12-07): a helper's Write / Edit reaches only its own step's "writes" files
+// (the creative's research already keeps to its one report, above). A step with no "writes" list keeps its helpers'
+// old reach (Develop's builder edits source), unless they read the web: then they write nothing, so a poisoned page
+// can never plant code or a package.json script that a later builder run executes.
+export const WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']
+export const WEB_TOOLS = ['WebFetch', 'WebSearch']
+export function helperWriteProblem(step, vars, dir, input) {
+  const raw = input.file_path ?? input.notebook_path
+  const target = projectPath(dir, raw)
+  const shown = String(target || raw || '').slice(0, 160)
+  if (isList(step.writes)) {
+    const declared = writesOf(step, vars)
+    if (target && declared.some(f => (isPattern(f) ? matchesPattern(f, target) : f === target))) return null
+    return `BMUZ engine: a helper in step ${step.id} may only write ${declared.join(', ') || 'its own declared files (not known yet)'}, so ${shown} stays untouched.`
+  }
+  if ((step.agentTools || []).some(t => WEB_TOOLS.includes(t))) return `BMUZ engine: a helper that reads the web may not write files in step ${step.id}, because that step declares no "writes" list (${shown}).`
+  return null
 }
 
 // Done-check. `look` = what the mod read: { result, files: { path: text|null } }.
