@@ -18,3 +18,5 @@ Pipeline file format: `docs/pipeline-format.md`.
 Try it by hand: `cd project`, `node ../tests/setup.mjs fresh`, `claude --plugin-dir ../plugin`, type `bmuz go`.
 
 Started from the engine proof: design and results in the framework repo, `.planning/research/bmuz-vision/` (VISION, ARCHITECTURE, proof-results, REBUILD-PLAN).
+
+© 2026 MuzzyMade. All rights reserved — see [LICENSE](LICENSE).
