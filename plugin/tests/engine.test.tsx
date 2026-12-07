@@ -335,15 +335,19 @@ test('F232: the creative\'s next message is the answer — journaled with its li
   await $.tool.call({ tool: SAY, line: 'ideate.material' } as any)
   const links = 'https://drive.google.com/drive/folders/abc1234567\nhttps://github.com/TheBlueMuzzy/lamp C:\\Users\\Muzzy\\notes'
   await $.prompt.submit({ text: links } as any)
-  expect(events(w).find((j: any) => j.ev === 'answer')).toMatchObject({ step: 'ask', line: 'ideate.material', via: 'typed', text: links })
+  // (F245: held for Claude's ruling first; ruled an answer, it is stored as it always was)
+  expect(events(w).find((j: any) => j.ev === 'reply')).toMatchObject({ step: 'ask', line: 'ideate.material', via: 'typed', text: links })
   expect(JSON.parse(w.files['/proj/.bmuz/state.json']).ask).toBeNull()
   const last = prompts[prompts.length - 1]
   expect(last.startsWith(links)).toBe(true)
-  expect(last).toMatch(/this message answers your ask for links/)
+  expect(last).toMatch(/"ruling"[\s\S]*the ask for links/)
+  const ok: any = await $.tool.call({ tool: SAY, ruling: 'answer' } as any)
+  expect(events(w).find((j: any) => j.ev === 'answer')).toMatchObject({ step: 'ask', line: 'ideate.material', via: 'typed', text: links, ruling: 'answer' })
+  expect(said(ok).then).toMatch(/this message answers your ask for links/)
   // any other free line: told which line it answers
   await $.tool.call({ tool: SAY, line: 'ideate.idea' } as any)
   await $.prompt.submit({ text: 'A card game about gardens.' } as any)
-  expect(prompts[prompts.length - 1]).toMatch(/the creative's answer to the script line "ideate\.idea"/)
+  expect(said(await $.tool.call({ tool: SAY, ruling: 'answer' } as any)).then).toMatch(/the creative's answer to the script line "ideate\.idea"/)
 })
 
 test('F232: "never mind" closes the ask for links as no material', async ($, on) => {
@@ -2668,6 +2672,8 @@ test('F229 review fix 3: while the research waits for an answer, a message to th
   await $.tool.call({ tool: SAY, line: 'ideate.idea' } as any)
   await $.turn.complete({ answer: `Your Idea${NL}Tell me about your game in your own words.`, durationMs: 1, isAborted: false, turnId: 't0b', reason: 'answer' } as any)
   await $.prompt.submit({ text: 'A garden race for two.' } as any)
+  // (F245: ruled an answer before it is stored)
+  await $.tool.call({ tool: SAY, ruling: 'answer' } as any)
   expect(events(w).some((j: any) => j.ev === 'answer' && j.via === 'typed' && j.text === 'A garden race for two.')).toBe(true)
   expect(researchFile(w).now).toMatchObject({ status: 'asked', setAside: true })
   // the step's question answered (none open now): the research's is asked once more
@@ -3210,7 +3216,8 @@ test('F234 (F233 task 8): the "write it again" correction never repeats a line �
   await $.turn.complete({ answer: '**Your to-do:** tell me what, in your next message.', durationMs: 1, isAborted: false, turnId: 't1b', reason: 'answer' } as any)
   // 2. a heading and the free question in one call; only the heading was dropped
   await $.prompt.submit({ text: 'the web' } as any)
-  const r: any = await $.tool.call({ tool: SAY, line: ['define.pitch', 'ideate.idea'] } as any)
+  // (F245: their words are ruled first; the ruling may ride on the next line's call)
+  const r: any = await $.tool.call({ tool: SAY, ruling: 'correction', line: ['define.pitch', 'ideate.idea'] } as any)
   expect(refused(r)).toBe(false)
   await $.turn.complete({ answer: `Your Idea${NL}Tell me about your game in your own words.${NL}${NL}Type your answer below.`, durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' } as any)
   const fix2 = prompts[prompts.length - 1]
@@ -3478,6 +3485,7 @@ test('F235 task 10: a half-typed message ending with a slash command ("I think w
   expect(prompts[prompts.length - 1]).toMatch(/not an answer/)
   // the real answer after it still is
   await $.prompt.submit({ text: 'A card game about gardens.' } as any)
+  await $.tool.call({ tool: SAY, ruling: 'answer' } as any)
   expect(events(w).find((j: any) => j.ev === 'answer')).toMatchObject({ line: 'ideate.idea', via: 'typed', text: 'A card game about gardens.' })
 })
 
@@ -3510,8 +3518,11 @@ test('F235 task 8: a question box\'s answer is journaled with its line; the ask 
   expect(box.header).toBe('Material')
   const r: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: box.question, header: box.header, multiSelect: false, options: box.options }] } as any)
   expect(refused(r)).toBe(false)
-  expect(events(w).find((j: any) => j.ev === 'answer')).toMatchObject({ step: 'ask', lines: ['ideate.material'], via: 'box' })
-  expect((r.context || []).join(' ')).toMatch(/this message answers your ask for links/)
+  // (F245: typed in the box, it is held for Claude's ruling; ruled an answer, it is stored with its line)
+  expect((r.context || []).join(' ')).toMatch(/"ruling"[\s\S]*the ask for links/)
+  const ok: any = await $.tool.call({ tool: SAY, ruling: 'answer' } as any)
+  expect(events(w).find((j: any) => j.ev === 'answer')).toMatchObject({ step: 'ask', lines: ['ideate.material'], via: 'box', ruling: 'answer' })
+  expect(JSON.parse(String(ok.result)).then).toMatch(/this message answers your ask for links/)
   expect(JSON.parse(w.files['/proj/.bmuz/state.json']).ask ?? null).toBeNull()
 })
 
@@ -3529,8 +3540,11 @@ test('F235 task 8: "Chat about this" opens the box\'s line as a free question: C
   // their next message is the answer to that line, journaled as typed; Claude is told it's their links
   const links = 'https://drive.google.com/drive/folders/abc1234567 and my notes'
   await $.prompt.submit({ text: links } as any)
+  // (F245: held for the ruling, then stored as that line's answer)
+  expect(prompts[prompts.length - 1]).toMatch(/"ruling"[\s\S]*the ask for links/)
+  const ok: any = await $.tool.call({ tool: SAY, ruling: 'answer' } as any)
   expect(events(w).find((j: any) => j.ev === 'answer' && j.via === 'typed')).toMatchObject({ line: 'ideate.material', text: links })
-  expect(prompts[prompts.length - 1]).toMatch(/this message answers your ask for links/)
+  expect(said(ok).then).toMatch(/this message answers your ask for links/)
 })
 
 test('F235 task 8: the script\'s own box with "I\'ll write my own — next, in your own words" is asked as written (only Claude\'s own boxes are read for a fake option)', async ($, on) => {
@@ -4611,4 +4625,165 @@ test('F242 fix 13: a stage with its sweep on record, or already swept again once
   const st = JSON.parse(w.files['/proj/.bmuz/state.json'])
   expect(st.recordResweep).toBeUndefined()
   expect(st.finished).toContain('record-sweep')
+})
+
+// ---- F245: a reply that asks back is not an answer (Sirius Smugglers, Design 3.2 The Rulebook, 2026-12-07: two "what
+// question am I answering?" replies were stored as answers to a bare "Is that right?", and Claude's reworded box was
+// refused). The replies below are the night's own, word for word (tests/fixtures/f245-sirius-rulebook.json). ----
+const RB_SCRIPT = [
+  '# Test script', '',
+  '## design.rulebook.secret · box · added', "? What's secret, from whom, and until when?", 'header: Secrets', '- Nothing is secret — everyone sees everything', '- Show me your take — from the rules so far', '',
+  '## design.rulebook.ok · box · added', '? Is {section} right?', 'show: {lines}', 'header: Rulebook', '- Yes', '- Change something — next, tell me what', '',
+  '## design.rulebook.names · box · added', '? What do players call each thing and each action?', 'header: Names', '- Show me your take — one name per thing', "- Keep the rules' words — the names my rules already use", '',
+  '## ideate.idea · free', '**Your Idea**', 'Tell me about your game in your own words.', '',
+  '## any.chat · say · added', 'Go ahead: type or paste your answer as your next message.', '',
+  '## any.wait · say · added', '**Your to-do:** {what}', '',
+].join(String.fromCharCode(10))
+const RB_LINES = ['Your hand is hidden from other players; only card abilities that say "peek" (Inside Man, Shady Dealings, Blackmail) let someone see a hidden card.', "A face-down card on a Planet is hidden until it's revealed: placed face up, found as a Trap, or found as a Contract.", 'Everything face up is open to everyone.']
+const RB_SLOTS = { section: 'Hidden information', lines: RB_LINES }
+const SIRIUS_REPLIES = [
+  "what question am I answering? reframe the question. you're waiting because you didn't ask anything.",
+  "you're getting stuck. you're reading a script without doing any actual thinking. you're on rails, when I want you to be on rails with a flexible brain. i said I didn't understand you, and you just restated things. is it because I'm answering in 3, and not in 4?",
+]
+const typedBack = (q: string, words: string) => ({ result: `The user answered: "${q}"="${words}". Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.` })
+function rbWorld(on: any) {
+  const s = shown(on)
+  const p = JSON.parse(s.w.files.PIPELINE)
+  p.steps[0].lines = ['design.rulebook.secret', 'design.rulebook.ok', 'design.rulebook.names', 'ideate.idea']
+  s.w.files.PIPELINE = JSON.stringify(p)
+  s.w.files.SCRIPT = RB_SCRIPT
+  return s
+}
+const askBox = ($: any, box: any) => $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: box.question, header: box.header, multiSelect: !!box.multiSelect, options: box.options }] } as any)
+const answersFor = (w: any, line: string) => events(w).filter((j: any) => j.ev === 'answer' && ((j.lines || []).includes(line) || j.line === line))
+
+test('F245 (Sirius night): ask back twice → Claude\'s ruling, a reworded box naming the section each time, nothing stored as their answer; "Yes" then closes it', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  let reply: any = null
+  on('tool.call', { tool: 'AskUserQuestion' }, () => reply)
+  const { w } = rbWorld(on)
+  await start($, true)
+  // B014: the check box names and shows what it checks
+  const said: any = await $.tool.call({ tool: SAY, line: 'design.rulebook.ok', slots: RB_SLOTS } as any)
+  expect(refused(said)).toBe(false)
+  let box = boxOf(said)
+  expect(box.question).toMatch(/Is Hidden information right\?/)
+  expect(box.question).toContain(RB_LINES[1])
+  for (const [i, words] of SIRIUS_REPLIES.entries()) {
+    reply = typedBack(box.question, words)
+    const r: any = await askBox($, box)
+    expect(refused(r)).toBe(false)
+    // their words come back unsorted: Claude is told to rule first, and nothing is stored as their answer
+    expect((r.context || []).join(' ')).toMatch(/"ruling"/)
+    expect(answersFor(w, 'design.rulebook.ok')).toHaveLength(0)
+    expect(events(w).filter((j: any) => j.ev === 'reply')).toHaveLength(i + 1)
+    // until it is ruled: no other line, no box, no step_done
+    expect(why(await $.tool.call({ tool: SAY, line: 'design.rulebook.names' } as any))).toMatch(/ruling/)
+    expect(why(await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no' } } as any))).toMatch(/ruling/)
+    // the ruling: asked back, with a reword in the same call
+    const own = `For your rulebook's Hidden information section (try ${i + 1}): did I write these rules the way your game works?`
+    const re: any = await $.tool.call({ tool: SAY, ruling: 'asked back', line: 'design.rulebook.ok', slots: RB_SLOTS, reword: own } as any)
+    expect(refused(re)).toBe(false)
+    box = boxOf(re)
+    expect(box.question).toContain(own)
+    expect(box.question).toContain(RB_LINES[0])
+    expect(box.options.map((o: any) => o.label)).toEqual(['Yes', 'Change something'])
+    const back = events(w).filter((j: any) => j.ev === 'box.askedBack')
+    expect(back[back.length - 1]).toMatchObject({ step: 'ask', line: 'design.rulebook.ok', words })
+    expect(events(w).filter((j: any) => j.ev === 'box.reworded').pop()).toMatchObject({ line: 'design.rulebook.ok', question: box.question, words })
+    // the step stays open while the line is asked back
+    expect(why(await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no' } } as any))).toMatch(/asked back/)
+  }
+  expect(answersFor(w, 'design.rulebook.ok')).toHaveLength(0)
+  // the reworded box, answered "Yes": stored, and the step may end
+  reply = { result: `Your questions have been answered: "${box.question}"="Yes". You can now continue with these answers in mind.` }
+  const yes: any = await askBox($, box)
+  expect(refused(yes)).toBe(false)
+  expect(answersFor(w, 'design.rulebook.ok')).toHaveLength(1)
+  expect(answersFor(w, 'design.rulebook.ok')[0]).toMatchObject({ via: 'box', ruling: 'option' })
+  const done: any = await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no' } } as any)
+  expect(String(done.result ?? done.deny)).not.toMatch(/asked back|ruling/)
+})
+
+test('F245: without an asked-back ruling the box is never reworded (today\'s refusal stands), and Claude\'s own box is still refused', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  rbWorld(on)
+  await start($, true)
+  const re: any = await $.tool.call({ tool: SAY, line: 'design.rulebook.ok', slots: RB_SLOTS, reword: 'Did I get Hidden information right?' } as any)
+  expect(refused(re)).toBe(true)
+  expect(why(re)).toMatch(/asked back/)
+  const own: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: 'Did I get Hidden information right?', header: 'Rulebook', options: [{ label: 'Yes' }, { label: 'Change something' }] }] } as any)
+  expect(refused(own)).toBe(true)
+  expect(why(own)).toMatch(/every question box in this step comes from the script/)
+  // a ruling with no reply waiting is refused too
+  expect(why(await $.tool.call({ tool: SAY, ruling: 'asked back' } as any))).toMatch(/no reply waits/)
+})
+
+test('F245 task 3 (B014): design.rulebook.ok without its section and lines is refused', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  rbWorld(on)
+  await start($, true)
+  expect(why(await $.tool.call({ tool: SAY, line: 'design.rulebook.ok' } as any))).toMatch(/\{section\}|\{lines\}/)
+  expect(why(await $.tool.call({ tool: SAY, line: 'design.rulebook.ok', slots: { section: 'Hidden information' } } as any))).toMatch(/\{lines\}/)
+})
+
+test('F245: a picked option needs no ruling; it is stored at once, as before', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => ({ result: `Your questions have been answered: "${e.questions[0].question}"="Nothing is secret". You can now continue.` }))
+  const { w } = rbWorld(on)
+  await start($, true)
+  const box = boxOf(await $.tool.call({ tool: SAY, line: 'design.rulebook.secret' } as any))
+  const r: any = await askBox($, box)
+  expect((r.context || []).join(' ')).not.toMatch(/"ruling"/)
+  expect(answersFor(w, 'design.rulebook.secret')).toHaveLength(1)
+  expect(refused(await $.tool.call({ tool: SAY, line: 'design.rulebook.names' } as any))).toBe(false)
+})
+
+test('F245: a plain chat message answering an open question is held for a ruling; "answer" stores it, "asked back" keeps the question open', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w, prompts } = rbWorld(on)
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 'ideate.idea' } as any)
+  await $.prompt.submit({ text: 'what do you mean by my idea?' } as any)
+  expect(prompts[prompts.length - 1]).toMatch(/"ruling"/)
+  expect(answersFor(w, 'ideate.idea')).toHaveLength(0)
+  expect(events(w).find((j: any) => j.ev === 'reply')).toMatchObject({ line: 'ideate.idea', via: 'typed', text: 'what do you mean by my idea?' })
+  const back: any = await $.tool.call({ tool: SAY, ruling: 'asked back' } as any)
+  expect(refused(back)).toBe(false)
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).ask).toMatchObject({ line: 'ideate.idea' })
+  expect(events(w).find((j: any) => j.ev === 'box.askedBack')).toMatchObject({ line: 'ideate.idea', words: 'what do you mean by my idea?' })
+  // their next message is still the answer; ruled "answer", it is stored with their words
+  await $.prompt.submit({ text: 'A smuggling game in space with hidden cards.' } as any)
+  const ok: any = await $.tool.call({ tool: SAY, ruling: 'answer' } as any)
+  expect(refused(ok)).toBe(false)
+  expect(answersFor(w, 'ideate.idea')).toHaveLength(1)
+  expect(answersFor(w, 'ideate.idea')[0]).toMatchObject({ via: 'typed', ruling: 'answer', text: 'A smuggling game in space with hidden cards.' })
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).ask ?? null).toBeNull()
+})
+
+test('F245: "Chat about this", then a message that asks back: nothing stored, and the box may be reworded', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('tool.call', { tool: 'AskUserQuestion' }, () => ({ result: CLARIFY, isError: true }))
+  const { w } = rbWorld(on)
+  await start($, true)
+  const box = boxOf(await $.tool.call({ tool: SAY, line: 'design.rulebook.ok', slots: RB_SLOTS } as any))
+  await askBox($, box)
+  await $.prompt.submit({ text: SIRIUS_REPLIES[0] } as any)
+  expect(answersFor(w, 'design.rulebook.ok')).toHaveLength(0)
+  const re: any = await $.tool.call({ tool: SAY, ruling: 'asked back', line: 'design.rulebook.ok', slots: RB_SLOTS, reword: 'Hidden information, as I wrote it below: does it match your game?' } as any)
+  expect(refused(re)).toBe(false)
+  expect(boxOf(re).question).toMatch(/^Hidden information, as I wrote it below/)
+  expect(answersFor(w, 'design.rulebook.ok')).toHaveLength(0)
+})
+
+test('F245: a turn that ends with a reply still unsorted is told to rule it (a gate never treats silence as an answer)', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => typedBack(e.questions[0].question, SIRIUS_REPLIES[0]))
+  const { w, prompts } = rbWorld(on)
+  await start($, true)
+  const box = boxOf(await $.tool.call({ tool: SAY, line: 'design.rulebook.ok', slots: RB_SLOTS } as any))
+  await askBox($, box)
+  await turn($, 't1')
+  expect(prompts[prompts.length - 1]).toMatch(/BMUZ engine[\s\S]*"ruling"/)
+  expect(answersFor(w, 'design.rulebook.ok')).toHaveLength(0)
 })

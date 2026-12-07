@@ -1,0 +1,25 @@
+{
+  "source": "games/sirius-smugglers-bmuz-test/.bmuz/journal.jsonl, Design 3.2 The Rulebook, step sections, 2026-12-07",
+  "section": "Hidden information",
+  "sectionSaid": "Here's Hidden information as I've written it:\n· Your hand is hidden from other players; only card abilities that say \"peek\" (Inside Man, Shady Dealings, Blackmail) let someone see a hidden card.\n· A face-down card on a Planet is hidden until it's revealed: placed face up, found as a Trap, or found as a Contract.\n· Everything face up is open to everyone.",
+  "oldBox": {
+    "question": "Is that right?",
+    "header": "Rulebook",
+    "multiSelect": false,
+    "options": [
+      {
+        "label": "Yes",
+        "description": ""
+      },
+      {
+        "label": "Change something",
+        "description": "next, tell me what"
+      }
+    ]
+  },
+  "replies": [
+    "The user answered: \"Is that right?\"=\"what question am I answering? reframe the question. you're waiting because you didn't ask anything.\". Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.",
+    "The user answered: \"Is that right?\"=\"you're getting stuck. you're reading a script without doing any actual thinking. you're on rails, when I want you to be on rails with a flexible brain. i said I didn't understand you, and you just restated things. is it because I'm answering in 3, and not in 4?\". Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say."
+  ],
+  "refusal": "BMUZ engine: every question box in this step comes from the script: call mcp__bmuz__say with the box's line id first, then ask exactly the box it returns."
+}
