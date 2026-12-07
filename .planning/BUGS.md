@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 11 (P0 0 · P1 2 · P2 4 · P3 5)
+Open: 12 (P0 0 · P1 3 · P2 4 · P3 5)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -70,6 +70,12 @@ Steps: 1. Design, The Rulebook, sections step 2. Ask an edge-case box (design.ru
 "Is that right?" box doesn't say what it's checking
 Steps: 1. Design, The Rulebook, sections step 2. A section is shown (design.rulebook.section), then the box design.rulebook.ok comes in the next turn 3. The box covers the section text and only says "Is that right?" · Expected: The box names what it checks and shows it, e.g. \"Is Hidden information right? Your hand is hidden; face-down Planet cards hidden until revealed; face up is open.\" · Actual: The box says only \"Is that right?\"; Muzzy: \"what question am I answering? reframe the question. you're waiting because you didn't ask anything.\" and \"you're reading a script without doing any actual thinking.\" · How often: every time
 <!-- /bmuz bug:b014 -->
+
+### B015 · P2 · open · found 2026-12-07 in Sirius Smugglers, Design · 2 of 10 · The Rulebook
+<!-- bmuz bug:b015 · cb88da60 -->
+Rulebook asks questions the rules already answer
+Steps: 1. Design, The Rulebook, sections step, with the creative's rulebook already read 2. Ask design.rulebook.names ("What do players call each thing and each action?") · Expected: BMUZ drafts the keyword list from the rules and only asks the creative to check it · Actual: A broad open question; Muzzy: \"you have a rulebook that already tells you what things are called, so this is a waste of my time and frustrating to boot\" (same with the secrets question) · How often: every time
+<!-- /bmuz bug:b015 -->
 
 ## Fixed (newest first)
 ### B010 · P1 · won't fix 2026-12-06 · not a bug, withdrawn · found 2026-12-06 in Sirius Smugglers, Design · 1 of 10 · Sketches, Round 1
