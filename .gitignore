@@ -5,3 +5,11 @@ probe-project/*.html
 project/.bmuz/
 project/plan.json
 project/hello.html
+
+# secrets never go in a public repo (security pass 2026-12-07)
+.env
+.env.*
+!.env.example
+.dev.vars
+*.pem
+*.key
