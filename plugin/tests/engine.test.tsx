@@ -4666,6 +4666,52 @@ test('F246: a stage switch keeps the replacements and every copy\'s ruling, so a
   expect(JSON.parse(w.files['/proj/.bmuz/record.json'])).toEqual({ pending: [], ruled: [], sweep: null, conflicts: {}, settled: [], replaced: rec.replaced, copies: rec.copies })
 })
 
+const RECC = { id: 'c-aaaaaa', kind: 'copy', replaced: 'd-111111', file: '.planning/design/RULEBOOK.md', where: 'RULEBOOK · The Flow', chapter: 8, text: '16. C.2 Order, face up, you hold its 3 Cargo symbols: YOU WIN. This is the only way to win by Order.', rule: 'you only win on an Order already face up', now: 'you win on an Order face up or face down', source: "the rulebook's done-check (rules-done)", step: 'rules-done' }
+test('F246: rules-done refused while a copy is left: its retry waits for the record turn (the copy named with its rulings), and runs again once it is ruled', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000 })
+  const prompts: string[] = []
+  on('prompt.submit', (_: any, e: any) => { prompts.push(String(e.text)); return { text: e.text } })
+  on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
+  let shows = 0
+  const pipe = { id: 'hello', version: 1, steps: [
+    { id: 'rules-done', kind: 'script', needs: [], title: 'The Rulebook', run: ['node', 'rulebook.mjs', 'done-show'] },
+    { id: 'name', kind: 'talk', needs: ['rules-done'], tools: ['AskUserQuestion'], craft: 'craft/name.md', done: { type: 'result-has', key: 'name' } },
+  ] }
+  const w = recordWorld(on, { current: null, status: 'idle', finished: [], results: {} }, {
+    run: (argv: string[], w: any) => {
+      if (!/rulebook[.]mjs$/.test(String(argv[1]))) return null
+      shows += 1
+      const rec = JSON.parse(w.files['/proj/.bmuz/record.json'] || '{"pending":[]}')
+      if (shows === 1) {
+        rec.pending.push(RECC)
+        w.files['/proj/.bmuz/record.json'] = JSON.stringify(rec)
+        return { exitCode: 1, stdout: '✘ Not done yet: 0 TBD, 0 Rule A / Rule B, 1 copy of a replaced rule still in the rulebook — c-aaaaaa' }
+      }
+      return { exitCode: 0, stdout: '✔ done: 0 TBD, 0 Rule A / Rule B, 0 copies of a replaced rule left' }
+    },
+  })
+  w.files.PIPELINE = JSON.stringify(pipe)
+  await start($, true)
+  await clock.advance(2000)
+  await $.prompt.submit({ text: 'bmuz go' } as any)
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't0' } as any)
+  expect(shows).toBe(1) // (not run again before the copy is ruled)
+  const ask = prompts.find(p => /^BMUZ engine: record check/.test(p))
+  expect(ask).toBeTruthy()
+  expect(ask).toContain('c-aaaaaa · RULEBOOK · The Flow · copy:')
+  expect(ask).toContain('rewritten · true')
+  let st = JSON.parse(w.files['/proj/.bmuz/state.json'])
+  expect(st.current).toBe('rules-done')
+  expect(st.status).toBe('working')
+  const r: any = await $.tool.call({ tool: 'mcp__bmuz__record', rulings: [{ id: 'c-aaaaaa', ruling: 'rewritten', text: 'C.2 Order, face up or face down, you hold its 3 Cargo symbols: YOU WIN.' }] } as any)
+  expect(refused(r)).toBe(false)
+  await $.turn.complete({ answer: 'Rewrote 1 copy.', durationMs: 1, isAborted: false, turnId: 't1' } as any)
+  expect(shows).toBe(2)
+  st = JSON.parse(w.files['/proj/.bmuz/state.json'])
+  expect(st.finished).toContain('rules-done')
+  expect(st.current).toBe('name')
+})
+
 // ---- F245: a reply that asks back is not an answer (Sirius Smugglers, Design 3.2 The Rulebook, 2026-12-07: two "what
 // question am I answering?" replies were stored as answers to a bare "Is that right?", and Claude's reworded box was
 // refused). The replies below are the night's own, word for word (tests/fixtures/f245-sirius-rulebook.json). ----

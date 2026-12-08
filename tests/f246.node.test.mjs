@@ -308,3 +308,58 @@ test('engine: the record turn\'s "where to look" names the rulebook when a copy 
   assert.match(look, /Read the whole line/)
   assert.doesNotMatch(E.recordLook(p, [{ id: 'q-1', kind: 'question', text: 'x', step: 'sections' }]).join('\n'), /RULEBOOK/)
 })
+
+// ---- Task 3: rules-done (rulebook.mjs done-show) refuses "First pass done." while a copy is left in the rulebook ----
+const doneShow = dir => run(rbScript, dir, 'done-show')
+const doneFile = dir => join(dir, '.planning', 'research', 'design-rulebook-done.md')
+
+test('the miss, today: the rulebook\'s done-check passes with the old rule still in the Flow — now it refuses, listing the copies beside TBD and Rule A / Rule B, and they wait for rulings', () => {
+  const dir = project(withCopyDecision())
+  replaceWin(dir)
+  // (the hold between steps would ask for them first; here they were never ruled, as on Sirius's night)
+  writeFileSync(join(dir, '.bmuz', 'record.json'), JSON.stringify({ ...readRec(dir), pending: [] }))
+  const r = doneShow(dir)
+  assert.equal(r.code, 1, r.stdout)
+  assert.match(r.stdout, /0 TBD, 0 Rule A \/ Rule B, \d+ cop(y|ies) of a replaced rule/)
+  assert.match(r.stdout, /RULEBOOK · The Flow "5\. C\.2 Order, face up, you hold its 3 Cargo symbols: YOU WIN/)
+  assert.match(r.stdout, /mcp__bmuz__record/)
+  assert.ok(!readFileSync(doneFile(dir), 'utf8').includes('First pass done.'), 'the done file never says "First pass done." while a copy is left')
+  const waiting = readRec(dir).pending.filter(p => p.kind === 'copy')
+  assert.ok(waiting.length > 0 && waiting.every(p => p.file === '.planning/design/RULEBOOK.md'), 'the rulebook copies wait for rulings (the GDD ones are not the rulebook\'s check)')
+  assert.ok(waiting.some(p => /C\.2 Order, face up/.test(p.text)))
+})
+
+test('ruled, rules-done passes ("First pass done.", with "0 copies of a replaced rule left"); a copy ruled "rewritten" that still reads the same is refused again', () => {
+  const dir = project(withCopyDecision())
+  replaceWin(dir)
+  const cs = copies(dir)
+  const flow = cs.find(c => c.text === `5. ${C2}`)
+  // ruled "rewritten" with no text while the line... changed by hand first, then put back by a later write
+  writeFileSync(join(dir, '.planning', 'design', 'RULEBOOK.md'), readRb(dir).replace(C2, 'C.2 Order, face up or face down, you hold its 3 Cargo symbols: YOU WIN.'))
+  let r = run(recScript, dir, 'rule', JSON.stringify({ rulings: [{ id: flow.id, ruling: 'rewritten' }, { ids: cs.filter(c => c.id !== flow.id).map(c => c.id), ruling: 'true', why: 'checked' }] }))
+  assert.equal(r.code, 0, r.stdout)
+  // (a rewrite made outside the engine is a new line it can't tell from a copy: asked once, "true", then done)
+  r = doneShow(dir)
+  assert.equal(r.code, 1, r.stdout)
+  const hand = readRec(dir).pending.filter(p => p.kind === 'copy')
+  assert.deepEqual(hand.map(p => p.text), ['5. C.2 Order, face up or face down, you hold its 3 Cargo symbols: YOU WIN.'])
+  r = run(recScript, dir, 'rule', JSON.stringify({ rulings: [{ id: hand[0].id, ruling: 'true', why: 'it is the rewrite: it says the new rule' }] }))
+  assert.equal(r.code, 0, r.stdout)
+  r = doneShow(dir)
+  assert.equal(r.code, 0, r.stdout)
+  assert.match(r.stdout, /0 TBD, 0 Rule A \/ Rule B, 0 copies of a replaced rule left/)
+  assert.match(readFileSync(doneFile(dir), 'utf8'), /^First pass done\./)
+  // the old words come back (a rulebook write from a stale result): refused again, named as still reading the same
+  writeFileSync(join(dir, '.planning', 'design', 'RULEBOOK.md'), readRb(dir).replace('C.2 Order, face up or face down, you hold its 3 Cargo symbols: YOU WIN.', C2))
+  r = doneShow(dir)
+  assert.equal(r.code, 1, r.stdout)
+  assert.match(r.stdout, /1 copy of a replaced rule/)
+  assert.match(r.stdout, /ruled "rewritten", but it still reads the same/)
+})
+
+test('pipelines: rules-done still runs done-show and its done-check still needs "First pass done."', () => {
+  const p = JSON.parse(readFileSync(new URL('../plugin/pipelines/design.json', import.meta.url), 'utf8'))
+  const s = p.steps.find(x => x.id === 'rules-done')
+  assert.deepEqual(s.run.slice(-1), ['done-show'])
+  assert.equal(s.done.text, 'First pass done.')
+})

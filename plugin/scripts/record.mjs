@@ -343,7 +343,7 @@ function writeRulebookIn(dir, text) {
 }
 
 // Adds items to the pending list (an item already waiting stays as it is). Returns { added, pending }.
-function addPending(dir, items, source, step) {
+export function addPending(dir, items, source, step) {
   const rec = readRecord(dir)
   const have = new Set(rec.pending.map(p => p.id))
   const added = items.filter(i => !have.has(i.id)).map(i => ({ ...i, source: clean(source) || 'a change', ...(step ? { step } : {}) }))

@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url'
 import * as E from '../hooks/engine.js'
 import * as G from './gdd.mjs'
 import * as M from './marks.mjs'
+import * as R from './record.mjs'
 
 export const RULEBOOK = '.planning/design/RULEBOOK.md'
 export const DONE_MD = '.planning/research/design-rulebook-done.md'
@@ -182,10 +183,31 @@ export function stepWrite(dir, stepId, level = 'loose', now = new Date()) {
   return { ok: true, say: `✔ ${RULEBOOK}: ${out.report.join('; ') || 'nothing new to write'} · GDD chapter 8 · page`, out }
 }
 
+// F246: the copies of a replaced rule still in the rulebook: never ruled, or ruled "rewritten" while the old words are
+// still there. (Sirius Smugglers 2026-12-07: the win correction was in Decisions, the Flow still said "C.2 … This is
+// the only way to win by Contract", and this check passed it: it counted only TBD and Rule A / Rule B.)
+export function copiesLeft(dir, text = G.readFileIn(dir, RULEBOOK) || '') {
+  return R.copiesDue(G.readFileIn(dir, G.GDD) || '', text, R.readRecord(dir), RULEBOOK)
+}
+const copiesWord = n => `${n} ${n === 1 ? 'copy' : 'copies'} of a replaced rule`
+
 export function doneShow(dir, script = loadScript()) {
   const text = G.readFileIn(dir, RULEBOOK)
   if (!text) throw new Error(`there is no ${RULEBOOK} yet`)
   const c = counts(text)
+  // (F246: "First pass done." never while a copy is left: they go on the record check's list, so the hold asks for
+  // their rulings before this step runs again, and the file says why instead)
+  const left = copiesLeft(dir, text)
+  if (left.length) {
+    R.addPending(dir, left, "the rulebook's done-check (rules-done)", 'rules-done')
+    const list = left.map(it => `${it.id} · ${it.where} "${clean(it.text).slice(0, 160)}"${it.again ? ' (ruled "rewritten", but it still reads the same)' : ''}`).join('; ')
+    const why = `Not done yet: ${c.tbd} TBD, ${c.ab} Rule A / Rule B, ${copiesWord(left.length)} still in the rulebook — ${list}. Each one waits for a ruling with mcp__bmuz__record (rewritten, with "text": the line as it should read now · true, with "why"); then this check runs again.`
+    mkdirSync(dirname(join(dir, DONE_MD)), { recursive: true })
+    writeFileSync(join(dir, DONE_MD), why + '\n')
+    const err = new Error(why)
+    err.copies = left
+    throw err
+  }
   const log = logEntries(text)
   const out = E.renderLine(script, 'design.rulebook.done', { tbd: String(c.tbd), ab: String(c.ab), entry: log[log.length - 1] || 'none yet' })
   if (out.error) throw new Error(out.error)
@@ -204,13 +226,14 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
       process.exit(r.ok ? 0 : 1)
     } else if (cmd === 'done-show') {
       const r = doneShow(dir)
-      console.log(`✔ ${DONE_MD}: ${r.counts.tbd} TBD, ${r.counts.ab} Rule A / Rule B`)
+      console.log(`✔ ${DONE_MD}: ${r.counts.tbd} TBD, ${r.counts.ab} Rule A / Rule B, ${copiesWord(0)} left`)
     } else {
       console.log('✘ use: node rulebook.mjs step <step-id> [level] | done-show')
       process.exit(1)
     }
   } catch (err) {
-    console.log(`✘ ${String(err && err.message ? err.message : err).slice(0, 300)}`)
+    // (F246: the copies' list is the reason; it is said whole, up to what the engine keeps of a failed try)
+    console.log(`✘ ${String(err && err.message ? err.message : err).slice(0, err && err.copies ? 1500 : 300)}`)
     process.exit(1)
   }
 }

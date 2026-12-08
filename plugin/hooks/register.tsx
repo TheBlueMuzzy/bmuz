@@ -1194,7 +1194,8 @@ async function recordTool($: any, e: any) {
   else {
     ctx.state = { ...ctx.state, recordAsk: 0 }
     await save($)
-    if (!ctx.state.current) pending = 'advance'
+    // (F246: a script step waiting on its retry for these rulings runs again too)
+    if (!ctx.state.current || (step && step.kind === 'script')) pending = 'advance'
     then = 'The record check is done. Write one short line saying what changed, then end your turn: the engine carries on by itself.'
   }
   return { result: JSON.stringify(say ? { say, then: `Write exactly the "say" text now, as text in your reply. ${then}` } : { ruled: out.ruled ?? rulings.length, then }) }
@@ -1574,6 +1575,10 @@ async function advance($: any, resume: boolean, opts: { timer?: boolean, go?: bo
     }
     // F242: between steps, nothing starts (and the stage doesn't end) while the record check waits for rulings
     if (!s.current && (await recordTurn($))) return
+    // F246: a script step retried after its own check put items on the list (rules-done: copies of a replaced rule left
+    // in the rulebook) runs again only once they are ruled; else it would fail the same way until BLOCKED
+    const held = s.current ? E.stepById(ctx.pipeline, s.current) : null
+    if (held && held.kind === 'script' && s.status === 'working' && (s.retries[held.id] || 0) > 0 && (await recordTurn($))) return
     let step = s.current ? E.stepById(ctx.pipeline, s.current) : null
     const isRestart = !!step
     if (!step) {
