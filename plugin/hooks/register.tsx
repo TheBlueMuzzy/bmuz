@@ -399,6 +399,10 @@ async function enterSide($: any, dir: string, root: string, side: any, sessionId
   } else {
     for (const f of (await recordFiles($, root, side.from)).slice(2)) if (await $.fs.exists(`${bmuz}/${f}`)) await $.process.run(['node', `${root}/scripts/rm.mjs`, `${bmuz}/${f}`])
   }
+  // (F246 review fix 2: the side run starts with nothing waiting, but with the replacements and every copy's ruling, as a
+  // stage switch keeps them: a copy ruled before isn't asked again at the side run's first GDD write)
+  const parkedRec = await readJson($, `${bmuz}/parked/record.json`)
+  if (parkedRec && (parkedRec.replaced || parkedRec.copies)) await $.fs.write(`${bmuz}/record.json`, JSON.stringify({ pending: [], ruled: [], sweep: null, conflicts: {}, settled: [], ...(parkedRec.replaced ? { replaced: parkedRec.replaced } : {}), ...(parkedRec.copies ? { copies: parkedRec.copies } : {}) }, null, 2))
   // (F216: a feature run of Develop's loop is given its feature, and may start at a step: a built feature shown again)
   const given = side.feature !== undefined ? { feature: side.feature } : { bug: side.bug }
   let state: any = { ...E.freshState(side.pipeline), given }
@@ -433,6 +437,13 @@ async function leaveSide($: any, dir: string, root: string, side: any, outcome: 
       if (!(await $.fs.exists(`${bmuz}/parked/${f}`)) && (await $.fs.exists(`${bmuz}/${f}`))) await rm(`${bmuz}/${f}`)
     }
     await moveFiles($, root, `${bmuz}/parked`, bmuz, stage, stage)
+    // (F246 review fix 2: the copies the fix run ruled, and any replacement it made, come back with the stage, as a
+    // stage switch keeps them; merged again after a crash, the same result)
+    const sideRec = await readJson($, `${bmuz}/${record}/record.json`)
+    if (sideRec && (sideRec.replaced || sideRec.copies)) {
+      const stageRec = (await readJson($, `${bmuz}/record.json`)) || { pending: [], ruled: [], sweep: null, conflicts: {}, settled: [] }
+      await $.fs.write(`${bmuz}/record.json`, JSON.stringify({ ...stageRec, replaced: { ...(stageRec.replaced || {}), ...(sideRec.replaced || {}) }, copies: { ...(stageRec.copies || {}), ...(sideRec.copies || {}) } }, null, 2))
+    }
     await rm(`${bmuz}/parked/state.json`)
   }
   for (const f of stage) if (await $.fs.exists(`${bmuz}/parked/${f}`)) await rm(`${bmuz}/parked/${f}`)

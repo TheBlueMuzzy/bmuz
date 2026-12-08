@@ -4666,6 +4666,31 @@ test('F246: a stage switch keeps the replacements and every copy\'s ruling, so a
   expect(JSON.parse(w.files['/proj/.bmuz/record.json'])).toEqual({ pending: [], ruled: [], sweep: null, conflicts: {}, settled: [], replaced: rec.replaced, copies: rec.copies })
 })
 
+test('F246 review fix 2: a bug fix run starts with the replacements and every copy\'s ruling (nothing waiting), and its own copy rulings come back with the stage', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w } = bugWorld(on, { current: 'name', status: 'working' })
+  w.files['PIPELINE:bug'] = JSON.stringify(BUG_PIPE)
+  const replaced = { 'd-111111': { by: 'd-222222', chapters: [8], at: '2026-12-07' } }
+  const rec = { pending: [RECQ], ruled: [], sweep: null, conflicts: {}, settled: [], replaced, copies: { 'c-aaaaaa': { ruling: 'true', why: 'a different rule', at: '2026-12-07' } } }
+  w.files['/proj/.bmuz/record.json'] = JSON.stringify(rec)
+  await start($, true)
+  await $.prompt.submit({ text: 'bmuz bug' } as any)
+  await turn($, 't1')
+  expect(JSON.parse(w.files['/proj/.bmuz/parked/record.json'])).toEqual(rec)
+  // (the fix run: nothing waiting, but a copy ruled before is not asked again)
+  const side = JSON.parse(w.files['/proj/.bmuz/record.json'] || 'null')
+  expect(side).toEqual({ pending: [], ruled: [], sweep: null, conflicts: {}, settled: [], replaced, copies: rec.copies })
+  // (a copy ruled in the fix run)
+  w.files['/proj/.bmuz/record.json'] = JSON.stringify({ ...side, copies: { ...side.copies, 'c-bbbbbb': { ruling: 'rewritten', now: 'the new line', at: '2026-12-08' } } })
+  await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { files: ['src/score.js'] } } as any)
+  await turn($, 't2')
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).pipeline).toBe('hello')
+  const back = JSON.parse(w.files['/proj/.bmuz/record.json'])
+  expect(back.pending).toEqual([RECQ])
+  expect(back.copies).toEqual({ ...rec.copies, 'c-bbbbbb': { ruling: 'rewritten', now: 'the new line', at: '2026-12-08' } })
+  expect(back.replaced).toEqual(replaced)
+})
+
 const RECC = { id: 'c-aaaaaa', kind: 'copy', replaced: 'd-111111', file: '.planning/design/RULEBOOK.md', where: 'RULEBOOK · The Flow', chapter: 8, text: '16. C.2 Order, face up, you hold its 3 Cargo symbols: YOU WIN. This is the only way to win by Order.', rule: 'you only win on an Order already face up', now: 'you win on an Order face up or face down', source: "the rulebook's done-check (rules-done)", step: 'rules-done' }
 test('F246: rules-done refused while a copy is left: its retry waits for the record turn (the copy named with its rulings), and runs again once it is ruled', async ($, on) => {
   const clock = mock.clock(on, { now: 1000 })
