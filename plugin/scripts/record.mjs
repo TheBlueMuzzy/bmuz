@@ -294,13 +294,16 @@ export function applyRulings(text, pending, rulings, by = {}, rec = {}) {
 }
 
 // ---- .bmuz/record.json ----
-const EMPTY = () => ({ pending: [], ruled: [], sweep: null, conflicts: {}, settled: [] })
+// (F246: replaced = { old decision id: { by, chapters, at } }; copies = { copy id: its last ruling }, kept for good,
+// never trimmed like "ruled", so a copy ruled once is not asked again)
+const EMPTY = () => ({ pending: [], ruled: [], sweep: null, conflicts: {}, settled: [], replaced: {}, copies: {} })
 export function readRecord(dir) {
   try {
     const j = JSON.parse(readFileSync(join(dir, RECORD_FILE), 'utf8'))
     const conflicts = {}
     for (const [k, v] of Object.entries(j.conflicts && typeof j.conflicts === 'object' ? j.conflicts : {})) conflicts[k] = typeof v === 'string' ? { qid: v } : v
-    return { pending: Array.isArray(j.pending) ? j.pending : [], ruled: Array.isArray(j.ruled) ? j.ruled : [], sweep: j.sweep || null, conflicts, settled: Array.isArray(j.settled) ? j.settled : [] }
+    const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {})
+    return { pending: Array.isArray(j.pending) ? j.pending : [], ruled: Array.isArray(j.ruled) ? j.ruled : [], sweep: j.sweep || null, conflicts, settled: Array.isArray(j.settled) ? j.settled : [], replaced: obj(j.replaced), copies: obj(j.copies) }
   } catch (e) {
     return EMPTY()
   }
@@ -493,6 +496,75 @@ export function writeTable(dir, now = new Date()) {
   return { ok: true, say: `✔ ${TABLE_FILE} · page ${G.PAGE}` }
 }
 
+// ---- F246: a correction reaches every copy ----
+// A decision that replaces an earlier one ("replaces": the old Decision's id, or its words matched to exactly one) marks
+// the old line replaced where it stands, never deleted:
+//   - ~~<the old line>~~ · Replaced by: "<the new decision>" (<day>, d-xxxxxx)
+// Decisions have ids like the other items: fingerprints of the line's words (d-xxxxxx), the same once it is marked.
+const REPLACED_RE = /^~~(.+)~~ · Replaced by: (.*)$/
+const baseDecision = line => { const m = clean(line).match(REPLACED_RE); return m ? clean(m[1]) : clean(line) }
+export const decisionId = line => `d-${hash(idKey(baseDecision(line)))}`
+// The Decisions list: [{ id, text (the line as written, without its mark), replaced, by (the new decision's id) }].
+export function listDecisions(text) {
+  return G.readList(text, 'Decisions').map(line => {
+    const m = clean(line).match(REPLACED_RE)
+    const by = m ? (m[2].match(/\b(d-[0-9a-f]{6})\)\s*$/) || [])[1] || null : null
+    return { id: decisionId(line), text: baseDecision(line), replaced: !!m, by }
+  })
+}
+// A rule's key words: what tells it apart, for finding the same rule said elsewhere in other words (lower case, words of
+// 3+ letters, the commonest words left out, a plural or -ed/-ing ending set aside; the date and "(you said: …)" aside).
+const STOP = new Set(('the and for with from are its it\'s this that these those you your yours they their them not nor but then than does did done '
+  + 'has have had was were will would can could may might must shall should also any all each every one two three into onto out over under '
+  + 'again more most some such own same just too very there here when where which who whom what why how about after before because while '
+  + 'said says say note earlier rule rules decision').split(' '))
+const stem = w => (w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, '') : w)
+export function keyWords(t) {
+  const words = clean(t).replace(/\s*\(you said:[\s\S]*$/i, '').replace(/^\d{4}-\d{2}-\d{2}\s*·\s*/, '').toLowerCase().replace(/[’‘]/g, "'")
+    .replace(/'s\b/g, '').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w.length >= 3 && !STOP.has(w))
+  return [...new Set(words.map(stem))]
+}
+const shortLine = (t, n = 140) => { const s = clean(t); return s.length > n ? `${s.slice(0, n - 1)}…` : s }
+// The Decision "replaces" names: an id (d-xxxxxx), or words whose key words are all in exactly one Decision still in
+// force. Returns { decision } or { error } (none, several: each named with its id, so the call can be made by id).
+export function matchDecision(text, replaces) {
+  const want = clean(replaces)
+  const all = listDecisions(text)
+  if (/^d-[0-9a-f]{6}$/.test(want)) {
+    const d = all.find(x => x.id === want)
+    if (!d) return { error: `${want} isn't a Decision in the GDD (the ids are fingerprints of their words: node record.mjs decisions lists them)` }
+    if (d.replaced) return { error: `${want} is already replaced${d.by ? ` by ${d.by}` : ''}: name the decision in force now` }
+    return { decision: d }
+  }
+  const kw = keyWords(want)
+  if (!kw.length) return { error: `"${want}" has no words to match a Decision by: give its id (d-xxxxxx) or its own words` }
+  const hits = all.filter(d => !d.replaced && kw.every(w => keyWords(d.text).includes(w)))
+  if (hits.length === 1) return { decision: hits[0] }
+  if (!hits.length) return { error: `no Decision in force has the words "${want}": give its id (d-xxxxxx) or its own words` }
+  return { error: `"${want}" is in several Decisions: ${hits.map(d => `${d.id} "${shortLine(d.text, 100)}"`).join('; ')}. Give the id of the one it replaces` }
+}
+// Marks the Decision with this id replaced, in place. rep = { what: the new decision's words, day, id: its id }.
+export function markReplaced(text, id, rep = {}) {
+  const lines = nl(text).split('\n')
+  const at = lines.findIndex(l => l.trim() === '## Decisions')
+  if (at < 0) return text
+  for (let i = at + 1; i < lines.length && !/^##\s/.test(lines[i]); i++) {
+    const m = lines[i].match(/^(\s*-\s+)(.*)$/)
+    if (!m || decisionId(m[2]) !== id || REPLACED_RE.test(clean(m[2]))) continue
+    lines[i] = `${m[1]}~~${clean(m[2])}~~ · Replaced by: "${clean(rep.what)}" (${rep.day || ''}${rep.id ? `, ${rep.id}` : ''})`
+    break
+  }
+  return lines.join('\n')
+}
+// The record keeps each replacement and the chapters the new decision was tagged to (they widen the search for copies).
+export function noteReplaced(dir, oldId, rep = {}) {
+  const rec = readRecord(dir)
+  rec.replaced[oldId] = { by: rep.by, chapters: (rep.chapters || []).map(Number).filter(n => G.chapterName(n)), at: rep.day }
+  writeRecord(dir, rec)
+}
+// A decision that says it corrects an earlier one ("Correction: …", "Replaces the earlier note …") must name it.
+export const soundsLikeCorrection = t => /^\s*correction\b|\b(?:replaces|supersedes|corrects|overrides)\s+(?:the|an|my|our|your)\s+(?:earlier|old|older|previous|first)\b/i.test(String(t || ''))
+
 // ---- The command line ----
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])
 if (isMain) {
@@ -504,6 +576,7 @@ if (isMain) {
   // (no GDD yet: nothing to check — every command works on an empty record)
   if (cmd === 'list') say({ ok: true, items: listItems(readGddIn(dir), !a || a === 'all' ? 'all' : a.split(',').map(Number)) })
   else if (cmd === 'table') say(writeTable(dir))
+  else if (cmd === 'decisions') say({ ok: true, decisions: listDecisions(readGddIn(dir)) })
   else if (!j || typeof j !== 'object') say({ ok: false, say: 'the argument must be a JSON object' })
   else if (cmd === 'queue') say(queue(dir, j))
   else if (cmd === 'sweep') say(sweep(dir, j))

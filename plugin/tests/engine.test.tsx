@@ -4627,6 +4627,32 @@ test('F242 fix 13: a stage with its sweep on record, or already swept again once
   expect(st.finished).toContain('record-sweep')
 })
 
+// ---- F246: a correction reaches every copy (gdd.mjs + record.mjs are tested in node: tests/f246.node.test.mjs; the
+// fakes here answer the way they do) ----
+test('F246: a decision that replaces an earlier one passes "replaces" to the writer and says what it replaced; a refused one is denied with the reason, nothing noted', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const w = recordWorld(on, { current: 'name', status: 'working', finished: ['write'] }, {
+    run: (argv: string[]) => {
+      if (!(/gdd[.]mjs$/.test(String(argv[1])) && argv[2] === 'decision')) return null
+      const d = JSON.parse(argv[3])
+      if (d.replaces === 'face up') return { exitCode: 1, stdout: JSON.stringify({ ok: false, say: 'nothing was written: "face up" is in several Decisions: d-111111 "…"; d-222222 "…". Give the id of the one it replaces' }) }
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true, added: {}, queued: 0, pending: 0, replaced: 'd-111111', by: 'd-333333' }) }
+    },
+  })
+  w.files.SCRIPT = SCRIPT + NL + '## any.noted · say · added' + NL + 'Noted in your design document: {decision}.' + NL
+  await start($, true)
+  const bad: any = await $.tool.call({ tool: 'mcp__bmuz__decision', decision: 'Correction: you win face up or face down', said: 'either way', replaces: 'face up', chapters: [8] } as any)
+  expect(refused(bad)).toBe(true)
+  expect(why(bad)).toMatch(/several Decisions: d-111111/)
+  expect(events(w).some((j: any) => j.ev === 'decision')).toBe(false)
+  const r: any = await $.tool.call({ tool: 'mcp__bmuz__decision', decision: 'Correction: you win face up or face down', said: 'either way', replaces: 'd-111111', chapters: [8] } as any)
+  expect(refused(r)).toBe(false)
+  const calls = w.runs.filter((a: string[]) => /gdd[.]mjs$/.test(String(a[1])) && a[2] === 'decision')
+  expect(JSON.parse(String(calls[calls.length - 1]?.[3]))).toMatchObject({ replaces: 'd-111111', chapters: [8] })
+  expect(JSON.parse(String(r.result)).then).toMatch(/d-111111 is marked replaced/)
+  expect(events(w).find((j: any) => j.ev === 'decision')).toMatchObject({ replaces: 'd-111111', replaced: 'd-111111' })
+})
+
 // ---- F245: a reply that asks back is not an answer (Sirius Smugglers, Design 3.2 The Rulebook, 2026-12-07: two "what
 // question am I answering?" replies were stored as answers to a bare "Is that right?", and Claude's reworded box was
 // refused). The replies below are the night's own, word for word (tests/fixtures/f245-sirius-rulebook.json). ----

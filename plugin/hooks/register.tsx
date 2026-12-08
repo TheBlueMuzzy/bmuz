@@ -796,8 +796,8 @@ async function registerAll($: any) {
   })
   await $.tool.register({
     name: 'decision',
-    description: 'BMUZ engine (any step): the creative decided or cut something in passing, even outside the step\'s questions ("ignore that mode, I\'m abandoning it"). It goes into the design document now: {"decision": "what was decided, in a few words", "said": "their exact words", "cut": true when it drops a part of the game (it goes on Won\'t and Decisions), "rule": "the Fixed rule it drops, word for word from the GDD (it is struck)", "answers": "the id of the open question it answers (q-xxxxxx, from the record check), or its words", "chapters": [the GDD chapter numbers it touches: their open questions and Fixed lines then wait for your ruling]}. Returns the line to say word for word.',
-    inputSchema: { type: 'object', properties: { decision: { type: 'string' }, said: { type: 'string' }, cut: { type: 'boolean' }, rule: { type: 'string' }, answers: { type: 'string' }, chapters: { type: 'array', items: { type: 'number' } } }, required: ['decision'] },
+    description: 'BMUZ engine (any step): the creative decided or cut something in passing, even outside the step\'s questions ("ignore that mode, I\'m abandoning it"). It goes into the design document now: {"decision": "what was decided, in a few words", "said": "their exact words", "cut": true when it drops a part of the game (it goes on Won\'t and Decisions), "rule": "the Fixed rule it drops, word for word from the GDD (it is struck)", "answers": "the id of the open question it answers (q-xxxxxx, from the record check), or its words", "chapters": [the GDD chapter numbers it touches: their open questions and Fixed lines then wait for your ruling], "replaces": "when it corrects an earlier Decision: that Decision\'s id (d-xxxxxx) or its own words (they must match exactly one); it is marked replaced, and every copy of the old rule in the GDD and the rulebook waits for your ruling"}. Returns the line to say word for word.',
+    inputSchema: { type: 'object', properties: { decision: { type: 'string' }, said: { type: 'string' }, cut: { type: 'boolean' }, rule: { type: 'string' }, answers: { type: 'string' }, chapters: { type: 'array', items: { type: 'number' } }, replaces: { type: 'string' } }, required: ['decision'] },
     isDeferred: false,
   })
   await $.tool.register({
@@ -2445,7 +2445,10 @@ async function decisionTool($: any, e: any) {
   const step = ctx.state.current ? E.stepById(ctx.pipeline, ctx.state.current) : null
   // (F242: "chapters", the ones it touches: their items wait for the record check, queued by gdd.mjs decision)
   const chapters = (Array.isArray(e.chapters) ? e.chapters : []).map(Number).filter((n: number) => Number.isInteger(n) && n >= 1 && n <= 14)
-  const payload = { decision, said: e.said, cut: e.cut === true || e.cut === 'true', rule: e.rule, answers: e.answers, chapters, step: step ? step.id : 'step-in', stage: E.stageOf(ctx.pipeline.id)?.name ?? ctx.pipeline.id }
+  // (F246: "replaces", the Decision it corrects (its id, or its words matched to exactly one): marked replaced in place,
+  // and every copy of the old rule waits for the record check)
+  const replaces = typeof e.replaces === 'string' && e.replaces.trim() ? e.replaces.replace(/\s+/g, ' ').trim() : undefined
+  const payload = { decision, said: e.said, cut: e.cut === true || e.cut === 'true', rule: e.rule, answers: e.answers, chapters, ...(replaces ? { replaces } : {}), step: step ? step.id : 'step-in', stage: E.stageOf(ctx.pipeline.id)?.name ?? ctx.pipeline.id }
   let ran: any = null
   try {
     ran = await $.process.run(['node', `${ctx.root}/scripts/gdd.mjs`, 'decision', JSON.stringify(payload)], { cwd: ctx.dir, timeoutMs: 60000 })
@@ -2454,10 +2457,11 @@ async function decisionTool($: any, e: any) {
   }
   let out: any = null
   try { out = JSON.parse(String(ran?.stdout ?? '').trim().split('\n').pop() || '{}') } catch (err) { out = null }
-  if (!out || !out.ok) return { deny: `BMUZ engine: it wasn't written down: ${String((out && out.say) || ran?.stdout || '').trim().slice(0, 200)}` }
+  // (F246: a refused "replaces" names the Decisions it could be, with their ids: room for them)
+  if (!out || !out.ok) return { deny: `BMUZ engine: it wasn't written down: ${String((out && out.say) || ran?.stdout || '').trim().slice(0, 700)}` }
   const r = E.renderLine(ctx.script, 'any.noted', { decision: decision.replace(/[.]+$/, '') })
   if (r.error) return { deny: `BMUZ engine: ${r.error}` }
-  await journal($, { ev: 'decision', step: step ? step.id : null, ...payload, added: out.added ?? null })
+  await journal($, { ev: 'decision', step: step ? step.id : null, ...payload, added: out.added ?? null, ...(out.replaced ? { replaced: out.replaced, by: out.by ?? null } : {}) })
   await journal($, { ev: 'line', step: ctx.state.current ?? null, line: r.id, kind: 'say', text: r.text })
   const sid = ctx.state.current || ''
   if (turnSaid.step !== sid) turnSaid = { step: sid, lines: [] }
@@ -2465,7 +2469,8 @@ async function decisionTool($: any, e: any) {
   // (F242: what it put in the record waits for rulings: named now, so they're ruled before the step ends)
   const waiting = await recordPending($)
   // (review fix 12: an "answers" id that isn't an open question any more is said, never passed over)
-  const stale = out.stale ? ` Note: ${String(out.stale).slice(0, 300)}. If it answers another open question, call ${E.DECISION_TOOL} again with that question's id.` : ''
+  const stale = (out.stale ? ` Note: ${String(out.stale).slice(0, 300)}. If it answers another open question, call ${E.DECISION_TOOL} again with that question's id.` : '')
+    + (out.replaced ? ` ${out.replaced} is marked replaced in the GDD's Decisions (struck, never deleted); every other place the old rule is written waits below as a copy to rule.` : '')
   const rule = waiting.length ? `${stale} The record check now waits for your ruling on these (${E.RECORD_TOOL}, before the step can end):\n${E.recordLines(waiting)}\nThen` : `${stale} Then`
   return { result: JSON.stringify({ say: r.text, then: `Write exactly the "say" text now, as text in your reply.${rule} ${carryOnWords('the decision')}` }) }
 }
