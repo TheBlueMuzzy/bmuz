@@ -432,3 +432,16 @@ test('review fix 3: a struck Decision (rewritten or cut) is not in force: "repla
   gdd = G.addToList(gdd, 'Decisions', [`~~${REWRITTEN}~~ · Replaced by: "Trading pays the bonus" (2026-12-08, d-123456)`]).text
   assert.deepEqual(R.replacements(gdd, {}), [])
 })
+
+test('review fix 4: "rewritten" with text that differs from the line only in case or punctuation is refused (it is the same copy, not a rewrite); nothing is written', () => {
+  const dir = project(withCopyDecision())
+  replaceWin(dir)
+  const flow = copies(dir).find(c => c.text === `5. ${C2}`)
+  const rbBefore = readRb(dir)
+  const r = run(recScript, dir, 'rule', JSON.stringify({ rulings: [{ id: flow.id, ruling: 'rewritten', text: C2.toLowerCase().replace(/[.]/g, '!') }] }))
+  assert.equal(r.code, 1, r.stdout)
+  assert.match(r.out.say, /the same words/)
+  assert.equal(readRb(dir), rbBefore)
+  assert.ok(copies(dir).some(c => c.id === flow.id), 'it still waits')
+  assert.equal((readRec(dir).copies || {})[flow.id], undefined)
+})

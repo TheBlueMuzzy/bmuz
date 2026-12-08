@@ -209,7 +209,7 @@ export function rulingProblems(pending, rulings) {
       // (F246: "true" says why the old words still hold; "rewritten" gives the line as it should read now, or the line
       // has changed already: that is checked against the file, in rule())
       if (r.ruling === 'true' && !clean(r.why)) problems.push(`${r.id}: "true" needs "why": why this line still holds now that the rule changed`)
-      if (r.ruling === 'rewritten' && r.text !== undefined && copyBody(r.text) === copyBody(it.text)) problems.push(`${r.id}: "rewritten" with the same words as the line: give "text", the line as it should read with the new rule`)
+      if (r.ruling === 'rewritten' && r.text !== undefined && sameCopy(r.text, it.text)) problems.push(`${r.id}: "rewritten" with the same words as the line: give "text", the line as it should read with the new rule`)
       continue
     }
     if (r.ruling === 'answered' && !clean(r.answer)) problems.push(`${r.id}: "answered" needs "answer": what answers it`)
