@@ -313,7 +313,13 @@ export function readRecord(dir) {
     const conflicts = {}
     for (const [k, v] of Object.entries(j.conflicts && typeof j.conflicts === 'object' ? j.conflicts : {})) conflicts[k] = typeof v === 'string' ? { qid: v } : v
     const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {})
-    return { pending: Array.isArray(j.pending) ? j.pending : [], ruled: Array.isArray(j.ruled) ? j.ruled : [], sweep: j.sweep || null, conflicts, settled: Array.isArray(j.settled) ? j.settled : [], replaced: obj(j.replaced), copies: obj(j.copies) }
+    // (review fix 1: a copy saved under an older id, its list number in it, is re-keyed: one item per line, never stranded)
+    const pending = []
+    for (const p of Array.isArray(j.pending) ? j.pending : []) {
+      const item = p && p.kind === 'copy' && p.replaced && p.file && p.text ? { ...p, id: copyId(p.replaced, p.file, p.text) } : p
+      if (!pending.some(x => x && item && x.id === item.id)) pending.push(item)
+    }
+    return { pending, ruled: Array.isArray(j.ruled) ? j.ruled : [], sweep: j.sweep || null, conflicts, settled: Array.isArray(j.settled) ? j.settled : [], replaced: obj(j.replaced), copies: obj(j.copies) }
   } catch (e) {
     return EMPTY()
   }
@@ -644,10 +650,13 @@ export const soundsLikeCorrection = t => /^\s*correction\b|\b(?:replaces|superse
 // history). A line is a candidate when it shares at least a quarter of the old rule's key words (3 at least), one fewer
 // in the chapters the correction was tagged to (chapter 8 = the rulebook). Erring on listing: Claude rules each one.
 // Ids: c-xxxxxx, a fingerprint of the replaced Decision, the file and the line's words (so a line rewritten is a new
-// line, and the old words coming back are the same copy again).
+// line, and the old words coming back are the same copy again). Its list mark ("- ", "5. ") is left out: a Flow step
+// renumbered is the same copy (review fix 1).
 const LIST_MARK = /^\s*(?:[-*]\s+|\d+[.)]\s+)/
 const copyBody = t => clean(t).replace(LIST_MARK, '')
-export const copyId = (replaced, file, text) => `c-${hash(`${replaced}|${file}|${idKey(text)}`)}`
+export const copyId = (replaced, file, text) => `c-${hash(`${replaced}|${file}|${idKey(copyBody(text))}`)}`
+// (two lines are the same copy when their words are, list mark, case and punctuation aside: as their ids say)
+const sameCopy = (a, b) => idKey(copyBody(a)) === idKey(copyBody(b))
 const struck = l => /~~/.test(l) || /^(?:[-*]\s+)?(?:\*\*)?Cut:/.test(l)
 // The lines a copy can be: [{ file, where, chapter, decision?, text }].
 export function copySources(gdd, rulebook) {
@@ -725,7 +734,7 @@ function rewriteCopy(text, it, words, day) {
     for (let i = 0; i < lines.length; i++) {
       const h2 = lines[i].match(/^##\s+(.+)$/)
       if (h2) sec = clean(h2[1])
-      if (sec === 'Development Log' || clean(lines[i]) !== it.text) continue
+      if (sec === 'Development Log' || !sameCopy(lines[i], it.text)) continue
       const pre = lines[i].match(LIST_MARK)
       lines[i] = `${pre ? pre[0] : lines[i].match(/^\s*/)[0]}${body}`
       // (the part stays BMUZ's when it was: its mark follows the new text, so a later write replaces it cleanly)
@@ -738,23 +747,23 @@ function rewriteCopy(text, it, words, day) {
     const at = lines.findIndex(l => l.trim() === '## Decisions')
     for (let i = at + 1; at >= 0 && i < lines.length && !/^##\s/.test(lines[i]); i++) {
       const m = lines[i].match(/^(\s*-\s+)(.*)$/)
-      if (!m || clean(m[2]) !== it.text) continue
+      if (!m || !sameCopy(m[2], it.text)) continue
       // (a Decision is the record of what was said: struck where it stands, the rewrite beside it, never deleted)
-      lines[i] = `${m[1]}~~${it.text}~~ · Rewritten: ${body} (${day})`
+      lines[i] = `${m[1]}~~${clean(m[2])}~~ · Rewritten: ${body} (${day})`
       return { text: lines.join('\n'), line: clean(lines[i].slice(m[1].length)) }
     }
     return { text, missing: true }
   }
   let line = null
   const out = editLines(text, (l, n) => {
-    if (line !== null || n !== it.chapter || clean(l) !== it.text) return l
+    if (line !== null || n !== it.chapter || !sameCopy(l, it.text)) return l
     const pre = l.match(LIST_MARK)
     line = `${pre ? pre[0] : l.match(/^\s*/)[0]}${body}`
     return line
   })
   return line === null ? { text, missing: true } : { text: out.text, line: clean(line) }
 }
-const hasLine = (text, it) => (it.decision ? listDecisions(text).some(d => !d.replaced && d.text === it.text) : nl(text).split('\n').some(l => clean(l) === it.text))
+const hasLine = (text, it) => (it.decision ? listDecisions(text).some(d => !d.replaced && sameCopy(d.text, it.text)) : nl(text).split('\n').some(l => sameCopy(l, it.text)))
 
 // ---- The command line ----
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])

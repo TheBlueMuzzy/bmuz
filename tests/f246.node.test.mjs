@@ -363,3 +363,52 @@ test('pipelines: rules-done still runs done-show and its done-check still needs 
   assert.deepEqual(s.run.slice(-1), ['done-show'])
   assert.equal(s.done.text, 'First pass done.')
 })
+
+// ---- Review fixes (2026-12-08) ----
+// (renumber the Flow: a new first step, every step after it one number on; the lines' words stay as they were)
+const renumberFlow = rb => {
+  const lines = rb.split('\n')
+  const at = lines.findIndex(l => /^1\. Choose your 1st action/.test(l))
+  let n = 1
+  for (let i = at; i < lines.length && /^\d+\. /.test(lines[i]); i++) lines[i] = lines[i].replace(/^\d+\. /, `${++n}. `)
+  lines.splice(at, 0, '1. Shuffle the Cargo first.')
+  return lines.join('\n')
+}
+
+test('review fix 1: a copy\'s id leaves out its list number: renumbering the Flow neither brings a ruled copy back nor loses a waiting one', () => {
+  const dir = project(withCopyDecision())
+  replaceWin(dir)
+  const cs = copies(dir)
+  const flow = cs.find(c => c.text === `5. ${C2}`)
+  // the same line under another number is the same copy
+  assert.equal(R.copyId(flow.replaced, flow.file, `6. ${C2}`), flow.id)
+  // waiting, then renumbered: still rulable, rewritten where it now stands
+  writeFileSync(join(dir, '.planning', 'design', 'RULEBOOK.md'), renumberFlow(readRb(dir)))
+  assert.ok(readRb(dir).split('\n').includes(`6. ${C2}`))
+  const NEW_C2 = 'C.2 Order, face up or face down, you hold its 3 Cargo symbols: YOU WIN.'
+  let r = run(recScript, dir, 'rule', JSON.stringify({ rulings: [{ id: flow.id, ruling: 'rewritten', text: NEW_C2 }, { ids: cs.filter(c => c.id !== flow.id).map(c => c.id), ruling: 'true', why: 'checked' }] }))
+  assert.equal(r.code, 0, r.stdout)
+  assert.ok(readRb(dir).split('\n').includes(`6. ${NEW_C2}`), 'rewritten in place, its new number kept')
+  r = doneShow(dir)
+  assert.equal(r.code, 0, r.stdout)
+  // ruled, then renumbered again: nothing comes back, rules-done still passes
+  writeFileSync(join(dir, '.planning', 'design', 'RULEBOOK.md'), renumberFlow(readRb(dir).replace('1. Shuffle the Cargo first.\n', '')))
+  assert.deepEqual(RB.copiesLeft(dir), [])
+  r = doneShow(dir)
+  assert.equal(r.code, 0, r.stdout)
+})
+
+test('review fix 1: a waiting copy saved under an old id (list number in it) is re-keyed on read, never stranded or doubled', () => {
+  const dir = project(withCopyDecision())
+  replaceWin(dir)
+  const rec = readRec(dir)
+  const flow = rec.pending.find(c => c.text === `5. ${C2}`)
+  const oldId = 'c-000000'
+  writeFileSync(join(dir, '.bmuz', 'record.json'), JSON.stringify({ ...rec, pending: rec.pending.map(p => (p.id === flow.id ? { ...p, id: oldId } : p)) }))
+  const cp = join(dir, '.bmuz', 'checkpoint-x.json')
+  writeFileSync(cp, JSON.stringify({ '.planning/GDD.md': readGdd(dir) }))
+  const r = run(recScript, dir, 'queue', JSON.stringify({ checkpoint: '.bmuz/checkpoint-x.json', step: 'x' }))
+  assert.equal(r.code, 0, r.stdout)
+  const now = copies(dir).filter(c => c.text === `5. ${C2}`)
+  assert.deepEqual(now.map(c => c.id), [flow.id])
+})
