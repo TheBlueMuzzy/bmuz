@@ -445,3 +445,32 @@ test('review fix 4: "rewritten" with text that differs from the line only in cas
   assert.ok(copies(dir).some(c => c.id === flow.id), 'it still waits')
   assert.equal((readRec(dir).copies || {})[flow.id], undefined)
 })
+
+test('review fix 5a: the same words left in a Development Log entry don\'t block a real rewrite (the log is history, never a copy)', () => {
+  const dir = project(withCopyDecision())
+  replaceWin(dir)
+  const cs = copies(dir)
+  const flow = cs.find(c => c.text === `5. ${C2}`)
+  // the Flow line changed by hand; the log quotes the old line
+  const rb = readRb(dir).replace(C2, 'C.2 Order, face up or face down, you hold its 3 Cargo symbols: YOU WIN.') + `- ${C2}\n`
+  writeFileSync(join(dir, '.planning', 'design', 'RULEBOOK.md'), rb)
+  const r = run(recScript, dir, 'rule', JSON.stringify({ rulings: [{ id: flow.id, ruling: 'rewritten' }] }))
+  assert.equal(r.code, 0, r.stdout)
+  assert.equal(readRec(dir).copies[flow.id].ruling, 'rewritten')
+})
+
+test('review fix 5b: an identical line above the rulebook\'s first section is not the one rewritten: the listed copy in the Flow is', () => {
+  const dir = project(withCopyDecision())
+  replaceWin(dir)
+  const flow = copies(dir).find(c => c.text === `5. ${C2}`)
+  const lines = readRb(dir).split('\n')
+  lines.splice(1, 0, '', `5. ${C2}`)
+  writeFileSync(join(dir, '.planning', 'design', 'RULEBOOK.md'), lines.join('\n'))
+  const NEW_C2 = 'C.2 Order, face up or face down, you hold its 3 Cargo symbols: YOU WIN.'
+  const r = run(recScript, dir, 'rule', JSON.stringify({ rulings: [{ id: flow.id, ruling: 'rewritten', text: NEW_C2 }] }))
+  assert.equal(r.code, 0, r.stdout)
+  const after = readRb(dir).split('\n')
+  assert.equal(after[2], `5. ${C2}`, 'the line above the first section is left as it was')
+  const flowAt = after.findIndex(l => l === `5. ${NEW_C2}`)
+  assert.ok(flowAt > after.findIndex(l => l === '### The Flow'), 'the Flow\'s line is the one rewritten')
+})

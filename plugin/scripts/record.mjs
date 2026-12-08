@@ -672,16 +672,25 @@ export function copySources(gdd, rulebook) {
     }
   }
   for (const d of listDecisions(gdd)) if (!d.replaced && !struck(d.text)) out.push({ file: G.GDD, where: 'GDD Decisions', chapter: null, decision: d.id, text: d.text })
+  for (const l of rulebookLines(rulebook)) out.push({ file: RULEBOOK_FILE, where: l.where, chapter: 8, rulebook: true, text: l.text })
+  return out
+}
+// The rulebook lines a copy can be: under a "##" section (not the title and its words above the first), not in the
+// Development Log (history), not BMUZ's marks, a heading or a struck line. [{ i: the line's index, where, text }].
+// (review fix 5: one scan, used to list the copies, to rewrite one and to check it is still there, so all three agree)
+function rulebookLines(rulebook) {
+  const out = []
   let sec = null
   let sub = null
-  for (const raw of nl(rulebook || '').split('\n')) {
-    const h2 = raw.match(/^##\s+(.+)$/)
+  const lines = nl(rulebook || '').split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const h2 = lines[i].match(/^##\s+(.+)$/)
     if (h2) { sec = clean(h2[1]); sub = null; continue }
-    const h3 = raw.match(/^###\s+(.+)$/)
+    const h3 = lines[i].match(/^###\s+(.+)$/)
     if (h3) { sub = clean(h3[1]); continue }
-    const l = clean(raw)
+    const l = clean(lines[i])
     if (!sec || sec === 'Development Log' || !l || /^<!-- \/?bmuz /.test(l) || /^#/.test(l) || struck(l)) continue
-    out.push({ file: RULEBOOK_FILE, where: `RULEBOOK · ${sub || sec}`, chapter: 8, rulebook: true, text: l })
+    out.push({ i, where: `RULEBOOK · ${sub || sec}`, text: l })
   }
   return out
 }
@@ -732,18 +741,14 @@ export function copiesDue(gdd, rulebook, rec = {}, only = null) {
 function rewriteCopy(text, it, words, day) {
   const body = copyBody(words)
   if (it.file === RULEBOOK_FILE) {
+    const hit = rulebookLines(text).find(l => sameCopy(l.text, it.text))
+    if (!hit) return { text, missing: true }
     const lines = nl(text).split('\n')
-    let sec = null
-    for (let i = 0; i < lines.length; i++) {
-      const h2 = lines[i].match(/^##\s+(.+)$/)
-      if (h2) sec = clean(h2[1])
-      if (sec === 'Development Log' || !sameCopy(lines[i], it.text)) continue
-      const pre = lines[i].match(LIST_MARK)
-      lines[i] = `${pre ? pre[0] : lines[i].match(/^\s*/)[0]}${body}`
-      // (the part stays BMUZ's when it was: its mark follows the new text, so a later write replaces it cleanly)
-      return { text: M.refreshMarks(nl(text), lines.join('\n')), line: clean(lines[i]) }
-    }
-    return { text, missing: true }
+    const i = hit.i
+    const pre = lines[i].match(LIST_MARK)
+    lines[i] = `${pre ? pre[0] : lines[i].match(/^\s*/)[0]}${body}`
+    // (the part stays BMUZ's when it was: its mark follows the new text, so a later write replaces it cleanly)
+    return { text: M.refreshMarks(nl(text), lines.join('\n')), line: clean(lines[i]) }
   }
   if (it.decision) {
     const lines = nl(text).split('\n')
@@ -759,14 +764,21 @@ function rewriteCopy(text, it, words, day) {
   }
   let line = null
   const out = editLines(text, (l, n) => {
-    if (line !== null || n !== it.chapter || !sameCopy(l, it.text)) return l
+    if (line !== null || n !== it.chapter || struck(clean(l)) || !sameCopy(l, it.text)) return l
     const pre = l.match(LIST_MARK)
     line = `${pre ? pre[0] : l.match(/^\s*/)[0]}${body}`
     return line
   })
   return line === null ? { text, missing: true } : { text: out.text, line: clean(line) }
 }
-const hasLine = (text, it) => (it.decision ? listDecisions(text).some(d => !d.replaced && sameCopy(d.text, it.text)) : nl(text).split('\n').some(l => sameCopy(l, it.text)))
+// Is the copy still where it was listed? Looked for only where it can be (review fix 5): the Decisions in force, the
+// rulebook's own lines, or its GDD chapter's lines.
+function hasLine(text, it) {
+  if (it.decision) return listDecisions(text).some(d => !d.replaced && sameCopy(d.text, it.text))
+  if (it.file === RULEBOOK_FILE) return rulebookLines(text).some(l => sameCopy(l.text, it.text))
+  const lines = nl(text).split('\n')
+  return (sectionLines(lines)[it.chapter] || []).some(i => !struck(clean(lines[i])) && sameCopy(lines[i], it.text))
+}
 
 // ---- The command line ----
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])
