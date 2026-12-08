@@ -4627,6 +4627,116 @@ test('F242 fix 13: a stage with its sweep on record, or already swept again once
   expect(st.finished).toContain('record-sweep')
 })
 
+// ---- F246: a correction reaches every copy (gdd.mjs + record.mjs are tested in node: tests/f246.node.test.mjs; the
+// fakes here answer the way they do) ----
+test('F246: a decision that replaces an earlier one passes "replaces" to the writer and says what it replaced; a refused one is denied with the reason, nothing noted', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const w = recordWorld(on, { current: 'name', status: 'working', finished: ['write'] }, {
+    run: (argv: string[]) => {
+      if (!(/gdd[.]mjs$/.test(String(argv[1])) && argv[2] === 'decision')) return null
+      const d = JSON.parse(argv[3])
+      if (d.replaces === 'face up') return { exitCode: 1, stdout: JSON.stringify({ ok: false, say: 'nothing was written: "face up" is in several Decisions: d-111111 "…"; d-222222 "…". Give the id of the one it replaces' }) }
+      return { exitCode: 0, stdout: JSON.stringify({ ok: true, added: {}, queued: 0, pending: 0, replaced: 'd-111111', by: 'd-333333' }) }
+    },
+  })
+  w.files.SCRIPT = SCRIPT + NL + '## any.noted · say · added' + NL + 'Noted in your design document: {decision}.' + NL
+  await start($, true)
+  const bad: any = await $.tool.call({ tool: 'mcp__bmuz__decision', decision: 'Correction: you win face up or face down', said: 'either way', replaces: 'face up', chapters: [8] } as any)
+  expect(refused(bad)).toBe(true)
+  expect(why(bad)).toMatch(/several Decisions: d-111111/)
+  expect(events(w).some((j: any) => j.ev === 'decision')).toBe(false)
+  const r: any = await $.tool.call({ tool: 'mcp__bmuz__decision', decision: 'Correction: you win face up or face down', said: 'either way', replaces: 'd-111111', chapters: [8] } as any)
+  expect(refused(r)).toBe(false)
+  const calls = w.runs.filter((a: string[]) => /gdd[.]mjs$/.test(String(a[1])) && a[2] === 'decision')
+  expect(JSON.parse(String(calls[calls.length - 1]?.[3]))).toMatchObject({ replaces: 'd-111111', chapters: [8] })
+  expect(JSON.parse(String(r.result)).then).toMatch(/d-111111 is marked replaced/)
+  expect(events(w).find((j: any) => j.ev === 'decision')).toMatchObject({ replaces: 'd-111111', replaced: 'd-111111' })
+})
+
+test('F246: a stage switch keeps the replacements and every copy\'s ruling, so a copy ruled in one stage is not asked again in the next', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => ({ result: { questions: e.questions, answers: { [e.questions[0].question]: 'On to Define' } } }))
+  const { w } = staged(on, 'ideate', { current: 'bricks', status: 'working', finished: ['spark', 'experience'], results: { brief: 'a lighthouse', slug: 'lighthouse' }, resultsBy: { spark: { brief: 'a lighthouse', slug: 'lighthouse' } } })
+  const rec = { pending: [], ruled: [], sweep: null, conflicts: {}, settled: [], replaced: { 'd-111111': { by: 'd-222222', chapters: [8], at: '2026-12-07' } }, copies: { 'c-aaaaaa': { ruling: 'true', why: 'a different rule', at: '2026-12-07' } } }
+  w.files['/proj/.bmuz/record.json'] = JSON.stringify(rec)
+  await start($, true)
+  await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { found: 'a storm' } } as any)
+  await turn($, 't1')
+  expect(JSON.parse(w.files['/proj/bmuz.json']).pipeline).toBe('define')
+  expect(JSON.parse(w.files['/proj/.bmuz/record.json'])).toEqual({ pending: [], ruled: [], sweep: null, conflicts: {}, settled: [], replaced: rec.replaced, copies: rec.copies })
+})
+
+test('F246 review fix 2: a bug fix run starts with the replacements and every copy\'s ruling (nothing waiting), and its own copy rulings come back with the stage', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w } = bugWorld(on, { current: 'name', status: 'working' })
+  w.files['PIPELINE:bug'] = JSON.stringify(BUG_PIPE)
+  const replaced = { 'd-111111': { by: 'd-222222', chapters: [8], at: '2026-12-07' } }
+  const rec = { pending: [RECQ], ruled: [], sweep: null, conflicts: {}, settled: [], replaced, copies: { 'c-aaaaaa': { ruling: 'true', why: 'a different rule', at: '2026-12-07' } } }
+  w.files['/proj/.bmuz/record.json'] = JSON.stringify(rec)
+  await start($, true)
+  await $.prompt.submit({ text: 'bmuz bug' } as any)
+  await turn($, 't1')
+  expect(JSON.parse(w.files['/proj/.bmuz/parked/record.json'])).toEqual(rec)
+  // (the fix run: nothing waiting, but a copy ruled before is not asked again)
+  const side = JSON.parse(w.files['/proj/.bmuz/record.json'] || 'null')
+  expect(side).toEqual({ pending: [], ruled: [], sweep: null, conflicts: {}, settled: [], replaced, copies: rec.copies })
+  // (a copy ruled in the fix run)
+  w.files['/proj/.bmuz/record.json'] = JSON.stringify({ ...side, copies: { ...side.copies, 'c-bbbbbb': { ruling: 'rewritten', now: 'the new line', at: '2026-12-08' } } })
+  await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { files: ['src/score.js'] } } as any)
+  await turn($, 't2')
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).pipeline).toBe('hello')
+  const back = JSON.parse(w.files['/proj/.bmuz/record.json'])
+  expect(back.pending).toEqual([RECQ])
+  expect(back.copies).toEqual({ ...rec.copies, 'c-bbbbbb': { ruling: 'rewritten', now: 'the new line', at: '2026-12-08' } })
+  expect(back.replaced).toEqual(replaced)
+})
+
+const RECC = { id: 'c-aaaaaa', kind: 'copy', replaced: 'd-111111', file: '.planning/design/RULEBOOK.md', where: 'RULEBOOK · The Flow', chapter: 8, text: '16. C.2 Order, face up, you hold its 3 Cargo symbols: YOU WIN. This is the only way to win by Order.', rule: 'you only win on an Order already face up', now: 'you win on an Order face up or face down', source: "the rulebook's done-check (rules-done)", step: 'rules-done' }
+test('F246: rules-done refused while a copy is left: its retry waits for the record turn (the copy named with its rulings), and runs again once it is ruled', async ($, on) => {
+  const clock = mock.clock(on, { now: 1000 })
+  const prompts: string[] = []
+  on('prompt.submit', (_: any, e: any) => { prompts.push(String(e.text)); return { text: e.text } })
+  on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
+  let shows = 0
+  const pipe = { id: 'hello', version: 1, steps: [
+    { id: 'rules-done', kind: 'script', needs: [], title: 'The Rulebook', run: ['node', 'rulebook.mjs', 'done-show'] },
+    { id: 'name', kind: 'talk', needs: ['rules-done'], tools: ['AskUserQuestion'], craft: 'craft/name.md', done: { type: 'result-has', key: 'name' } },
+  ] }
+  const w = recordWorld(on, { current: null, status: 'idle', finished: [], results: {} }, {
+    run: (argv: string[], w: any) => {
+      if (!/rulebook[.]mjs$/.test(String(argv[1]))) return null
+      shows += 1
+      const rec = JSON.parse(w.files['/proj/.bmuz/record.json'] || '{"pending":[]}')
+      if (shows === 1) {
+        rec.pending.push(RECC)
+        w.files['/proj/.bmuz/record.json'] = JSON.stringify(rec)
+        return { exitCode: 1, stdout: '✘ Not done yet: 0 TBD, 0 Rule A / Rule B, 1 copy of a replaced rule still in the rulebook — c-aaaaaa' }
+      }
+      return { exitCode: 0, stdout: '✔ done: 0 TBD, 0 Rule A / Rule B, 0 copies of a replaced rule left' }
+    },
+  })
+  w.files.PIPELINE = JSON.stringify(pipe)
+  await start($, true)
+  await clock.advance(2000)
+  await $.prompt.submit({ text: 'bmuz go' } as any)
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't0' } as any)
+  expect(shows).toBe(1) // (not run again before the copy is ruled)
+  const ask = prompts.find(p => /^BMUZ engine: record check/.test(p))
+  expect(ask).toBeTruthy()
+  expect(ask).toContain('c-aaaaaa · RULEBOOK · The Flow · copy:')
+  expect(ask).toContain('rewritten · true')
+  let st = JSON.parse(w.files['/proj/.bmuz/state.json'])
+  expect(st.current).toBe('rules-done')
+  expect(st.status).toBe('working')
+  const r: any = await $.tool.call({ tool: 'mcp__bmuz__record', rulings: [{ id: 'c-aaaaaa', ruling: 'rewritten', text: 'C.2 Order, face up or face down, you hold its 3 Cargo symbols: YOU WIN.' }] } as any)
+  expect(refused(r)).toBe(false)
+  await $.turn.complete({ answer: 'Rewrote 1 copy.', durationMs: 1, isAborted: false, turnId: 't1' } as any)
+  expect(shows).toBe(2)
+  st = JSON.parse(w.files['/proj/.bmuz/state.json'])
+  expect(st.finished).toContain('rules-done')
+  expect(st.current).toBe('name')
+})
+
 // ---- F245: a reply that asks back is not an answer (Sirius Smugglers, Design 3.2 The Rulebook, 2026-12-07: two "what
 // question am I answering?" replies were stored as answers to a bare "Is that right?", and Claude's reworded box was
 // refused). The replies below are the night's own, word for word (tests/fixtures/f245-sirius-rulebook.json). ----

@@ -665,7 +665,7 @@ if (isMain) {
     if (!rel || !inside || !existsSync(join(dir, rel))) { console.log(`✘ not a file in this project: ${rel}`); process.exit(1) }
     console.log(`✔ ${openPage(dir, process.env, rel)}`)
   } else if (cmd === 'decision') {
-    // (F235 task 5: a decision or a cut said in passing, from the engine's step-in tool: {decision, said, cut, rule, answers, step, stage})
+    // (F235 task 5: a decision or a cut said in passing, from the engine's step-in tool: {decision, said, cut, rule, answers, chapters, replaces, step, stage})
     let d = null
     try { d = JSON.parse(a || '{}') } catch (e) { d = null }
     const what = clean(d && d.decision)
@@ -676,12 +676,27 @@ if (isMain) {
     // loosely as before, and whatever they miss, the record check of the chapters it touches rules)
     const byId = /^q-[0-9a-f]{6}$/.test(clean(d.answers)) ? clean(d.answers) : null
     const answered = d.answers && !byId ? [d.answers] : []
+    const before = readFileIn(dir, GDD) || newGdd()
+    // (F246: a decision that replaces an earlier one names it, by id or by words that match exactly one Decision in
+    // force; none or several, or a correction that names none, is refused before anything is written)
+    const replaces = clean(d.replaces)
+    const refuse = say => { console.log(JSON.stringify({ ok: false, say })); process.exit(1) }
+    if (replaces && d.cut) refuse('a cut drops a part of the game; "replaces" is for a rule that changed: make it a decision without "cut"')
+    if (!replaces && !d.cut && R.soundsLikeCorrection(what)) refuse('this decision says it corrects an earlier one: give "replaces", the id of the Decision it replaces (d-xxxxxx) or its own words, so the old one is marked and every copy of it is checked')
+    let old = null
+    if (replaces) {
+      const m = R.matchDecision(before, replaces)
+      if (m.error) refuse(`nothing was written: ${m.error}`)
+      old = m.decision
+    }
+    const line = `${by.day} · ${what}${old ? ` (replaces ${old.id})` : ''}${said ? ` (you said: "${said}")` : ''}`
     const result = d.cut
       ? { cuts: [{ what, said, rule: d.rule }], answered }
-      : { decisions: [`${by.day} · ${what}${said ? ` (you said: "${said}")` : ''}`], answered }
-    const before = readFileIn(dir, GDD) || newGdd()
+      : { decisions: [line], answered }
     const out = applyResult(before, result, null, by)
     let text = out.text
+    const newId = old ? R.decisionId(line) : null
+    if (old) text = R.markReplaced(text, old.id, { what, day: by.day, id: newId })
     // (review fix 12: an id that isn't an open question any more is said, never passed over in silence)
     let closed = null
     let stale = null
@@ -694,10 +709,12 @@ if (isMain) {
     writePage(dir)
     // (F242: what it changed and the chapters it names wait for the record check's rulings)
     const chapters = (Array.isArray(d.chapters) ? d.chapters : []).map(Number).filter(n => chapterName(n))
+    // (F246: the replacement is on record before the queue, so the copies of the old rule wait with the rest)
+    if (old && existsSync(join(dir, '.bmuz'))) R.noteReplaced(dir, old.id, { by: newId, chapters, day: by.day })
     const queued = existsSync(join(dir, '.bmuz')) ? R.queue(dir, { before, chapters, source: `decision: ${what}`, step: by.step }) : { added: [], pending: [] }
     // (the question it closed is ruled: it doesn't wait for a ruling it already has)
     if (closed && existsSync(join(dir, '.bmuz'))) R.noteAnswered(dir, closed, what)
-    console.log(JSON.stringify({ ok: true, report: out.report, added: out.added, queued: (queued.added || []).length, pending: (queued.pending || []).length - (closed && (queued.pending || []).some(p => p.id === closed.id) ? 1 : 0), ...(stale ? { stale } : {}) }))
+    console.log(JSON.stringify({ ok: true, report: out.report, added: out.added, queued: (queued.added || []).length, pending: (queued.pending || []).length - (closed && (queued.pending || []).some(p => p.id === closed.id) ? 1 : 0), ...(stale ? { stale } : {}), ...(old ? { replaced: old.id, by: newId } : {}) }))
   } else if (cmd === 'init') {
     if (!readFileIn(dir, GDD)) writeFile(dir, GDD, newGdd(a))
     writePage(dir)

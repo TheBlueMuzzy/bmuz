@@ -344,7 +344,8 @@ async function finishSwitch($: any, dir: string, root: string, sw: any, sessionI
   for (const f of files.slice(2)) if (await $.fs.exists(`${bmuz}/${f}`)) await $.process.run(['node', `${root}/scripts/rm.mjs`, `${bmuz}/${f}`])
   // (the new stage starts with nothing waiting; the clashes still on the card, and the ones the creative settled, stay)
   const oldRec = await readJson($, `${arch}/record.json`)
-  if (oldRec) await $.fs.write(`${bmuz}/record.json`, JSON.stringify({ pending: [], ruled: [], sweep: null, conflicts: oldRec.conflicts || {}, settled: oldRec.settled || [] }, null, 2))
+  // (F246: and the replacements and every copy's ruling, so a copy ruled in Design isn't asked again in Develop)
+  if (oldRec) await $.fs.write(`${bmuz}/record.json`, JSON.stringify({ pending: [], ruled: [], sweep: null, conflicts: oldRec.conflicts || {}, settled: oldRec.settled || [], ...(oldRec.replaced ? { replaced: oldRec.replaced } : {}), ...(oldRec.copies ? { copies: oldRec.copies } : {}) }, null, 2))
   // 2. The stage list, 3. bmuz.json, 4. the new stage's state and the first line of its journal.
   const stages = (await readJson($, `${bmuz}/stages.json`)) || []
   const now = await $.clock.now()
@@ -398,6 +399,10 @@ async function enterSide($: any, dir: string, root: string, side: any, sessionId
   } else {
     for (const f of (await recordFiles($, root, side.from)).slice(2)) if (await $.fs.exists(`${bmuz}/${f}`)) await $.process.run(['node', `${root}/scripts/rm.mjs`, `${bmuz}/${f}`])
   }
+  // (F246 review fix 2: the side run starts with nothing waiting, but with the replacements and every copy's ruling, as a
+  // stage switch keeps them: a copy ruled before isn't asked again at the side run's first GDD write)
+  const parkedRec = await readJson($, `${bmuz}/parked/record.json`)
+  if (parkedRec && (parkedRec.replaced || parkedRec.copies)) await $.fs.write(`${bmuz}/record.json`, JSON.stringify({ pending: [], ruled: [], sweep: null, conflicts: {}, settled: [], ...(parkedRec.replaced ? { replaced: parkedRec.replaced } : {}), ...(parkedRec.copies ? { copies: parkedRec.copies } : {}) }, null, 2))
   // (F216: a feature run of Develop's loop is given its feature, and may start at a step: a built feature shown again)
   const given = side.feature !== undefined ? { feature: side.feature } : { bug: side.bug }
   let state: any = { ...E.freshState(side.pipeline), given }
@@ -432,6 +437,13 @@ async function leaveSide($: any, dir: string, root: string, side: any, outcome: 
       if (!(await $.fs.exists(`${bmuz}/parked/${f}`)) && (await $.fs.exists(`${bmuz}/${f}`))) await rm(`${bmuz}/${f}`)
     }
     await moveFiles($, root, `${bmuz}/parked`, bmuz, stage, stage)
+    // (F246 review fix 2: the copies the fix run ruled, and any replacement it made, come back with the stage, as a
+    // stage switch keeps them; merged again after a crash, the same result)
+    const sideRec = await readJson($, `${bmuz}/${record}/record.json`)
+    if (sideRec && (sideRec.replaced || sideRec.copies)) {
+      const stageRec = (await readJson($, `${bmuz}/record.json`)) || { pending: [], ruled: [], sweep: null, conflicts: {}, settled: [] }
+      await $.fs.write(`${bmuz}/record.json`, JSON.stringify({ ...stageRec, replaced: { ...(stageRec.replaced || {}), ...(sideRec.replaced || {}) }, copies: { ...(stageRec.copies || {}), ...(sideRec.copies || {}) } }, null, 2))
+    }
     await rm(`${bmuz}/parked/state.json`)
   }
   for (const f of stage) if (await $.fs.exists(`${bmuz}/parked/${f}`)) await rm(`${bmuz}/parked/${f}`)
@@ -796,8 +808,8 @@ async function registerAll($: any) {
   })
   await $.tool.register({
     name: 'decision',
-    description: 'BMUZ engine (any step): the creative decided or cut something in passing, even outside the step\'s questions ("ignore that mode, I\'m abandoning it"). It goes into the design document now: {"decision": "what was decided, in a few words", "said": "their exact words", "cut": true when it drops a part of the game (it goes on Won\'t and Decisions), "rule": "the Fixed rule it drops, word for word from the GDD (it is struck)", "answers": "the id of the open question it answers (q-xxxxxx, from the record check), or its words", "chapters": [the GDD chapter numbers it touches: their open questions and Fixed lines then wait for your ruling]}. Returns the line to say word for word.',
-    inputSchema: { type: 'object', properties: { decision: { type: 'string' }, said: { type: 'string' }, cut: { type: 'boolean' }, rule: { type: 'string' }, answers: { type: 'string' }, chapters: { type: 'array', items: { type: 'number' } } }, required: ['decision'] },
+    description: 'BMUZ engine (any step): the creative decided or cut something in passing, even outside the step\'s questions ("ignore that mode, I\'m abandoning it"). It goes into the design document now: {"decision": "what was decided, in a few words", "said": "their exact words", "cut": true when it drops a part of the game (it goes on Won\'t and Decisions), "rule": "the Fixed rule it drops, word for word from the GDD (it is struck)", "answers": "the id of the open question it answers (q-xxxxxx, from the record check), or its words", "chapters": [the GDD chapter numbers it touches: their open questions and Fixed lines then wait for your ruling], "replaces": "when it corrects an earlier Decision: that Decision\'s id (d-xxxxxx) or its own words (they must match exactly one); it is marked replaced, and every copy of the old rule in the GDD and the rulebook waits for your ruling"}. Returns the line to say word for word.',
+    inputSchema: { type: 'object', properties: { decision: { type: 'string' }, said: { type: 'string' }, cut: { type: 'boolean' }, rule: { type: 'string' }, answers: { type: 'string' }, chapters: { type: 'array', items: { type: 'number' } }, replaces: { type: 'string' } }, required: ['decision'] },
     isDeferred: false,
   })
   await $.tool.register({
@@ -1193,7 +1205,8 @@ async function recordTool($: any, e: any) {
   else {
     ctx.state = { ...ctx.state, recordAsk: 0 }
     await save($)
-    if (!ctx.state.current) pending = 'advance'
+    // (F246: a script step waiting on its retry for these rulings runs again too)
+    if (!ctx.state.current || (step && step.kind === 'script')) pending = 'advance'
     then = 'The record check is done. Write one short line saying what changed, then end your turn: the engine carries on by itself.'
   }
   return { result: JSON.stringify(say ? { say, then: `Write exactly the "say" text now, as text in your reply. ${then}` } : { ruled: out.ruled ?? rulings.length, then }) }
@@ -1573,6 +1586,10 @@ async function advance($: any, resume: boolean, opts: { timer?: boolean, go?: bo
     }
     // F242: between steps, nothing starts (and the stage doesn't end) while the record check waits for rulings
     if (!s.current && (await recordTurn($))) return
+    // F246: a script step retried after its own check put items on the list (rules-done: copies of a replaced rule left
+    // in the rulebook) runs again only once they are ruled; else it would fail the same way until BLOCKED
+    const held = s.current ? E.stepById(ctx.pipeline, s.current) : null
+    if (held && held.kind === 'script' && s.status === 'working' && (s.retries[held.id] || 0) > 0 && (await recordTurn($))) return
     let step = s.current ? E.stepById(ctx.pipeline, s.current) : null
     const isRestart = !!step
     if (!step) {
@@ -2445,7 +2462,10 @@ async function decisionTool($: any, e: any) {
   const step = ctx.state.current ? E.stepById(ctx.pipeline, ctx.state.current) : null
   // (F242: "chapters", the ones it touches: their items wait for the record check, queued by gdd.mjs decision)
   const chapters = (Array.isArray(e.chapters) ? e.chapters : []).map(Number).filter((n: number) => Number.isInteger(n) && n >= 1 && n <= 14)
-  const payload = { decision, said: e.said, cut: e.cut === true || e.cut === 'true', rule: e.rule, answers: e.answers, chapters, step: step ? step.id : 'step-in', stage: E.stageOf(ctx.pipeline.id)?.name ?? ctx.pipeline.id }
+  // (F246: "replaces", the Decision it corrects (its id, or its words matched to exactly one): marked replaced in place,
+  // and every copy of the old rule waits for the record check)
+  const replaces = typeof e.replaces === 'string' && e.replaces.trim() ? e.replaces.replace(/\s+/g, ' ').trim() : undefined
+  const payload = { decision, said: e.said, cut: e.cut === true || e.cut === 'true', rule: e.rule, answers: e.answers, chapters, ...(replaces ? { replaces } : {}), step: step ? step.id : 'step-in', stage: E.stageOf(ctx.pipeline.id)?.name ?? ctx.pipeline.id }
   let ran: any = null
   try {
     ran = await $.process.run(['node', `${ctx.root}/scripts/gdd.mjs`, 'decision', JSON.stringify(payload)], { cwd: ctx.dir, timeoutMs: 60000 })
@@ -2454,10 +2474,11 @@ async function decisionTool($: any, e: any) {
   }
   let out: any = null
   try { out = JSON.parse(String(ran?.stdout ?? '').trim().split('\n').pop() || '{}') } catch (err) { out = null }
-  if (!out || !out.ok) return { deny: `BMUZ engine: it wasn't written down: ${String((out && out.say) || ran?.stdout || '').trim().slice(0, 200)}` }
+  // (F246: a refused "replaces" names the Decisions it could be, with their ids: room for them)
+  if (!out || !out.ok) return { deny: `BMUZ engine: it wasn't written down: ${String((out && out.say) || ran?.stdout || '').trim().slice(0, 700)}` }
   const r = E.renderLine(ctx.script, 'any.noted', { decision: decision.replace(/[.]+$/, '') })
   if (r.error) return { deny: `BMUZ engine: ${r.error}` }
-  await journal($, { ev: 'decision', step: step ? step.id : null, ...payload, added: out.added ?? null })
+  await journal($, { ev: 'decision', step: step ? step.id : null, ...payload, added: out.added ?? null, ...(out.replaced ? { replaced: out.replaced, by: out.by ?? null } : {}) })
   await journal($, { ev: 'line', step: ctx.state.current ?? null, line: r.id, kind: 'say', text: r.text })
   const sid = ctx.state.current || ''
   if (turnSaid.step !== sid) turnSaid = { step: sid, lines: [] }
@@ -2465,7 +2486,8 @@ async function decisionTool($: any, e: any) {
   // (F242: what it put in the record waits for rulings: named now, so they're ruled before the step ends)
   const waiting = await recordPending($)
   // (review fix 12: an "answers" id that isn't an open question any more is said, never passed over)
-  const stale = out.stale ? ` Note: ${String(out.stale).slice(0, 300)}. If it answers another open question, call ${E.DECISION_TOOL} again with that question's id.` : ''
+  const stale = (out.stale ? ` Note: ${String(out.stale).slice(0, 300)}. If it answers another open question, call ${E.DECISION_TOOL} again with that question's id.` : '')
+    + (out.replaced ? ` ${out.replaced} is marked replaced in the GDD's Decisions (struck, never deleted); every other place the old rule is written waits below as a copy to rule.` : '')
   const rule = waiting.length ? `${stale} The record check now waits for your ruling on these (${E.RECORD_TOOL}, before the step can end):\n${E.recordLines(waiting)}\nThen` : `${stale} Then`
   return { result: JSON.stringify({ say: r.text, then: `Write exactly the "say" text now, as text in your reply.${rule} ${carryOnWords('the decision')}` }) }
 }
