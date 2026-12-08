@@ -613,11 +613,13 @@ export function matchDecision(text, replaces) {
     const d = all.find(x => x.id === want)
     if (!d) return { error: `${want} isn't a Decision in the GDD (the ids are fingerprints of their words: node record.mjs decisions lists them)` }
     if (d.replaced) return { error: `${want} is already replaced${d.by ? ` by ${d.by}` : ''}: name the decision in force now` }
+    // (review fix 3: a Decision struck another way, "~~…~~ · Rewritten: …" or "Cut: ~~…~~", isn't in force either)
+    if (struck(d.text)) return { error: `${want} is struck (rewritten or cut): it isn't in force; name the decision in force now` }
     return { decision: d }
   }
   const kw = keyWords(want)
   if (!kw.length) return { error: `"${want}" has no words to match a Decision by: give its id (d-xxxxxx) or its own words` }
-  const hits = all.filter(d => !d.replaced && kw.every(w => keyWords(d.text).includes(w)))
+  const hits = all.filter(d => !d.replaced && !struck(d.text) && kw.every(w => keyWords(d.text).includes(w)))
   if (hits.length === 1) return { decision: hits[0] }
   if (!hits.length) return { error: `no Decision in force has the words "${want}": give its id (d-xxxxxx) or its own words` }
   return { error: `"${want}" is in several Decisions: ${hits.map(d => `${d.id} "${shortLine(d.text, 100)}"`).join('; ')}. Give the id of the one it replaces` }
@@ -687,7 +689,8 @@ export function copySources(gdd, rulebook) {
 export function replacements(gdd, rec = {}) {
   const ds = listDecisions(gdd)
   const noted = rec.replaced || {}
-  return ds.filter(d => d.replaced).map(d => {
+  // (review fix 3: a line struck before it was marked replaced wasn't a rule in force: it has no copies to find)
+  return ds.filter(d => d.replaced && !struck(d.text)).map(d => {
     const now = ds.find(x => x.id === d.by)
     return { id: d.id, text: d.text, by: d.by, now: now ? now.text : '', chapters: Array.isArray(noted[d.id] && noted[d.id].chapters) ? noted[d.id].chapters : [] }
   })

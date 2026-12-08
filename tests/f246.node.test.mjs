@@ -412,3 +412,23 @@ test('review fix 1: a waiting copy saved under an old id (list number in it) is 
   const now = copies(dir).filter(c => c.text === `5. ${C2}`)
   assert.deepEqual(now.map(c => c.id), [flow.id])
 })
+
+test('review fix 3: a struck Decision (rewritten or cut) is not in force: "replaces" never matches it, by words or id, and it never makes a match "several"', () => {
+  const REWRITTEN = '~~2026-12-06 · Trading on a face-up Order gives no bonus~~ · Rewritten: Trading on any Order flips it and pays the bonus (2026-12-08)'
+  const CUT = 'Cut: ~~2026-12-06 · Trading on a face-up Order gives a Fuel token~~ (you said: "no more fuel tokens")'
+  const LIVE = '2026-12-07 · Trading on a face-up Order you cannot fill gives a Fuel'
+  let gdd = G.addToList(G.newGdd('Harbor Run'), 'Decisions', [REWRITTEN, '2026-12-07 · Snares always go face down']).text
+  // only struck lines have the words: none in force
+  assert.match(R.matchDecision(gdd, 'trading face-up Order bonus').error || '', /no Decision in force/)
+  const struckId = R.listDecisions(gdd).find(d => /Rewritten:/.test(d.text)).id
+  assert.match(R.matchDecision(gdd, struckId).error || '', /isn't in force|struck/)
+  // a struck line and a live one share the words: the live one is the match, not "several"
+  gdd = G.addToList(gdd, 'Decisions', [CUT, LIVE]).text
+  const m = R.matchDecision(gdd, 'trading face-up Order')
+  assert.equal(m.error, undefined, m.error)
+  assert.equal(m.decision.text, LIVE)
+  // and a struck line is never a replacement's source (no copies pulled in from it): one struck twice, as the code
+  // before this fix could write it, isn't read as a replaced rule
+  gdd = G.addToList(gdd, 'Decisions', [`~~${REWRITTEN}~~ · Replaced by: "Trading pays the bonus" (2026-12-08, d-123456)`]).text
+  assert.deepEqual(R.replacements(gdd, {}), [])
+})
