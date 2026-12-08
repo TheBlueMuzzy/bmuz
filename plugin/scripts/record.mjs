@@ -27,11 +27,14 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as G from './gdd.mjs'
+import * as M from './marks.mjs'
 
 export const RECORD_FILE = '.bmuz/record.json'
 export const TABLE_FILE = '.planning/record-check.md'
 export const TABLE_ALL_FILE = '.planning/record-check-all.md'
-export const RULINGS = { question: ['answered', 'open', 'moot'], fixed: ['true', 'conflict'] }
+// (F246: "copy", a place an old rule is still written after a decision replaced it: rewritten · true)
+export const RULINGS = { question: ['answered', 'open', 'moot'], fixed: ['true', 'conflict'], copy: ['rewritten', 'true'] }
+export const RULEBOOK_FILE = '.planning/design/RULEBOOK.md'
 const KEEP_RULED = 500
 
 const clean = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim()
@@ -201,7 +204,14 @@ export function rulingProblems(pending, rulings) {
     if (seen.has(r.id)) { problems.push(`${r.id} is ruled twice`); continue }
     seen.add(r.id)
     const allowed = RULINGS[it.kind]
-    if (!allowed.includes(r.ruling)) { problems.push(`${r.id}: "${r.ruling}" isn't a ruling for a ${it.kind === 'fixed' ? 'Fixed line (true or conflict)' : 'question (answered, open or moot)'}`); continue }
+    if (!allowed.includes(r.ruling)) { problems.push(`${r.id}: "${r.ruling}" isn't a ruling for a ${it.kind === 'fixed' ? 'Fixed line (true or conflict)' : it.kind === 'copy' ? 'copy of a replaced rule (rewritten or true)' : 'question (answered, open or moot)'}`); continue }
+    if (it.kind === 'copy') {
+      // (F246: "true" says why the old words still hold; "rewritten" gives the line as it should read now, or the line
+      // has changed already: that is checked against the file, in rule())
+      if (r.ruling === 'true' && !clean(r.why)) problems.push(`${r.id}: "true" needs "why": why this line still holds now that the rule changed`)
+      if (r.ruling === 'rewritten' && r.text !== undefined && copyBody(r.text) === copyBody(it.text)) problems.push(`${r.id}: "rewritten" with the same words as the line: give "text", the line as it should read with the new rule`)
+      continue
+    }
     if (r.ruling === 'answered' && !clean(r.answer)) problems.push(`${r.id}: "answered" needs "answer": what answers it`)
     if (r.ruling === 'moot' && !clean(r.why)) problems.push(`${r.id}: "moot" needs "why": why it no longer matters`)
     if (r.ruling === 'conflict' && !clean(r.other)) problems.push(`${r.id}: "conflict" needs "other": the other side, quoted word for word (and "source": where it says so)`)
@@ -322,6 +332,15 @@ function writeGddIn(dir, text) {
   writeFileSync(join(dir, G.GDD), crlf ? out.replace(/\n/g, '\r\n') : out)
   G.writePage(dir)
 }
+// (F246) the rulebook, read and written the same way (its own line endings kept)
+const readRulebookIn = dir => G.readFileIn(dir, RULEBOOK_FILE) || ''
+function writeRulebookIn(dir, text) {
+  const crlf = readRulebookIn(dir).includes('\r\n')
+  let out = nl(text)
+  if (!out.endsWith('\n')) out += '\n'
+  mkdirSync(dirname(join(dir, RULEBOOK_FILE)), { recursive: true })
+  writeFileSync(join(dir, RULEBOOK_FILE), crlf ? out.replace(/\n/g, '\r\n') : out)
+}
 
 // Adds items to the pending list (an item already waiting stays as it is). Returns { added, pending }.
 function addPending(dir, items, source, step) {
@@ -347,7 +366,10 @@ export function queue(dir, opts = {}) {
     before = typeof saved[G.GDD] === 'string' ? saved[G.GDD] : ''
   }
   const items = itemsToCheck(before === null ? after : before, after, opts.chapters)
-  return { ok: true, ...addPending(dir, items, opts.source, opts.step) }
+  // (F246: and every copy of a replaced rule not ruled yet, or back after a rewrite: whatever this write did, a correction
+  // is never left half made)
+  const copies = copiesDue(after, readRulebookIn(dir), readRecord(dir))
+  return { ok: true, ...addPending(dir, [...items, ...copies], opts.source, opts.step) }
 }
 
 // The whole GDD, at a stage's start: every item waits, and the sweep remembers which, for its table, and its stage.
@@ -364,15 +386,59 @@ export function rule(dir, rulings, opts = {}, now = new Date()) {
   const rec = readRecord(dir)
   const by = { day: now.toISOString().slice(0, 10), ...(clean(opts.step) ? { step: clean(opts.step) } : {}), ...(clean(opts.stage) ? { stage: clean(opts.stage) } : {}) }
   const doc = readGddIn(dir)
-  const out = applyRulings(doc, rec.pending, rulings, by, rec)
+  // (F246: the copies of a replaced rule are ruled here, against their files; the rest by applyRulings. Every ruling is
+  // checked before anything is written: one bad ruling and nothing is applied)
+  const list = expandRulings(rulings)
+  const kindOf = new Map(rec.pending.map(p => [p.id, p]))
+  const copyRulings = list.filter(r => kindOf.get(r.id) && kindOf.get(r.id).kind === 'copy')
+  const others = list.filter(r => !copyRulings.includes(r))
+  const problems = rulingProblems(rec.pending, list)
+  const book = readRulebookIn(dir)
+  let gdd = doc
+  let rb = book
+  const copyRuled = []
+  const rewrites = {}
+  // (every problem is said at once; nothing is written until there are none)
+  {
+    for (const r of copyRulings) {
+      const it = kindOf.get(r.id)
+      const where = it.file === RULEBOOK_FILE ? rb : gdd
+      if (r.ruling === 'true') { copyRuled.push({ ...it, ruling: 'true', why: clean(r.why), at: by.day, ...(by.step ? { step: by.step } : {}) }); continue }
+      if (!clean(r.text)) {
+        // (rewritten without text: only when the line has changed already; otherwise it would count a rewrite never made)
+        if (hasLine(where, it)) { problems.push(`${r.id}: "rewritten", but the line still reads the same in ${it.where}: give "text", the line as it should read now (the engine writes it in place)`); continue }
+        copyRuled.push({ ...it, ruling: 'rewritten', at: by.day, ...(by.step ? { step: by.step } : {}) })
+        continue
+      }
+      const out = rewriteCopy(where, it, r.text, by.day)
+      if (out.missing) { problems.push(`${r.id}: the line isn't in ${it.where} any more (changed since it was listed): rule it "rewritten" without "text" if it now says the new rule, else "true" with why`); continue }
+      if (it.file === RULEBOOK_FILE) rb = out.text
+      else gdd = out.text
+      rewrites[r.id] = out.line
+      copyRuled.push({ ...it, ruling: 'rewritten', now: out.line, at: by.day, ...(by.step ? { step: by.step } : {}) })
+    }
+  }
+  if (problems.length) return { ok: false, problems, say: problems.join('; '), left: rec.pending }
+  const out = others.length ? applyRulings(gdd, rec.pending, others, by, rec) : { text: gdd, problems: [], ruled: [], conflicts: [] }
   if (out.problems.length) return { ok: false, problems: out.problems, say: out.problems.join('; '), left: rec.pending }
-  if (out.text !== doc) writeGddIn(dir, out.text)
-  const done = new Set(out.ruled.map(r => r.id))
+  let text = out.text
+  const n = Object.keys(rewrites).length
+  if (n) text = G.addToList(text, 'Changes', [`${by.day} · ${by.stage ? `${by.stage} · ` : ''}record check${by.step ? ` (${by.step})` : ''}: ${n} ${n === 1 ? 'copy' : 'copies'} of a replaced rule rewritten`]).text
+  if (rb !== book) writeRulebookIn(dir, rb)
+  if (text !== doc) writeGddIn(dir, text)
+  else if (rb !== book) G.writePage(dir)
+  for (const c of copyRuled) {
+    rec.copies[c.id] = { ruling: c.ruling, at: c.at, ...(c.why ? { why: c.why } : {}), ...(c.now ? { now: c.now } : {}) }
+    // (the rewrite says the new rule: it is never asked about as a copy of the old one)
+    if (rewrites[c.id]) rec.copies[copyId(c.replaced, c.file, rewrites[c.id])] = { ruling: 'true', why: `the rewrite of ${c.id}`, at: c.at }
+  }
+  const ruledNow = [...copyRuled, ...out.ruled]
+  const done = new Set(ruledNow.map(r => r.id))
   rec.pending = rec.pending.filter(p => !done.has(p.id))
-  rec.ruled.push(...out.ruled)
+  rec.ruled.push(...ruledNow)
   for (const c of out.conflicts) rec.conflicts[c.key] = { qid: c.qid, id: c.id, chapter: c.chapter, fixed: c.fixed, text: (pendingText(out.ruled, c.id)), other: c.other, source: c.source, options: c.options }
   writeRecord(dir, rec)
-  return { ok: true, ruled: out.ruled.length, left: rec.pending, conflicts: out.conflicts }
+  return { ok: true, ruled: ruledNow.length, left: rec.pending, conflicts: out.conflicts }
 }
 const pendingText = (ruled, id) => (ruled.find(r => r.id === id) || {}).text || ''
 
@@ -518,7 +584,14 @@ const STOP = new Set(('the and for with from are its it\'s this that these those
   + 'has have had was were will would can could may might must shall should also any all each every one two three into onto out over under '
   + 'again more most some such own same just too very there here when where which who whom what why how about after before because while '
   + 'said says say note earlier rule rules decision').split(' '))
-const stem = w => (w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, '') : w)
+// ("trading" / "trade" / "traded" → "trad", "flipped" / "flips" → "flip", "wins" → "win": a word and its forms meet)
+function stem(w) {
+  let s = w
+  if (s.length > 4) s = s.replace(/(?:ing|ed)$/, '')
+  if (s.length > 3) s = s.replace(/(?:es|s)$/, '')
+  if (s.length > 3) s = s.replace(/e$/, '')
+  return s.replace(/([b-df-hj-np-tv-z])\1$/, '$1')
+}
 export function keyWords(t) {
   const words = clean(t).replace(/\s*\(you said:[\s\S]*$/i, '').replace(/^\d{4}-\d{2}-\d{2}\s*·\s*/, '').toLowerCase().replace(/[’‘]/g, "'")
     .replace(/'s\b/g, '').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w.length >= 3 && !STOP.has(w))
@@ -564,6 +637,124 @@ export function noteReplaced(dir, oldId, rep = {}) {
 }
 // A decision that says it corrects an earlier one ("Correction: …", "Replaces the earlier note …") must name it.
 export const soundsLikeCorrection = t => /^\s*correction\b|\b(?:replaces|supersedes|corrects|overrides)\s+(?:the|an|my|our|your)\s+(?:earlier|old|older|previous|first)\b/i.test(String(t || ''))
+
+// Every copy of a replaced rule: the lines that say the old Decision again, maybe in other words (Sirius Smugglers
+// 2026-12-07: the Flow's "C.2 … This is the only way to win by Contract", chapter 4's loop line). Searched: every GDD
+// chapter, the Decisions in force, and RULEBOOK.md (its sections and the Flow; not the Development Log, which is
+// history). A line is a candidate when it shares at least a quarter of the old rule's key words (3 at least), one fewer
+// in the chapters the correction was tagged to (chapter 8 = the rulebook). Erring on listing: Claude rules each one.
+// Ids: c-xxxxxx, a fingerprint of the replaced Decision, the file and the line's words (so a line rewritten is a new
+// line, and the old words coming back are the same copy again).
+const LIST_MARK = /^\s*(?:[-*]\s+|\d+[.)]\s+)/
+const copyBody = t => clean(t).replace(LIST_MARK, '')
+export const copyId = (replaced, file, text) => `c-${hash(`${replaced}|${file}|${idKey(text)}`)}`
+const struck = l => /~~/.test(l) || /^(?:[-*]\s+)?(?:\*\*)?Cut:/.test(l)
+// The lines a copy can be: [{ file, where, chapter, decision?, text }].
+export function copySources(gdd, rulebook) {
+  const out = []
+  const lines = nl(gdd).split('\n')
+  for (const [n, idx] of Object.entries(sectionLines(lines))) {
+    for (const i of idx) {
+      const l = clean(lines[i])
+      if (!l || /^#/.test(l) || struck(l)) continue
+      out.push({ file: G.GDD, where: `GDD ch ${n} · ${G.chapterName(Number(n))}`, chapter: Number(n), text: l })
+    }
+  }
+  for (const d of listDecisions(gdd)) if (!d.replaced && !struck(d.text)) out.push({ file: G.GDD, where: 'GDD Decisions', chapter: null, decision: d.id, text: d.text })
+  let sec = null
+  let sub = null
+  for (const raw of nl(rulebook || '').split('\n')) {
+    const h2 = raw.match(/^##\s+(.+)$/)
+    if (h2) { sec = clean(h2[1]); sub = null; continue }
+    const h3 = raw.match(/^###\s+(.+)$/)
+    if (h3) { sub = clean(h3[1]); continue }
+    const l = clean(raw)
+    if (!sec || sec === 'Development Log' || !l || /^<!-- \/?bmuz /.test(l) || /^#/.test(l) || struck(l)) continue
+    out.push({ file: RULEBOOK_FILE, where: `RULEBOOK · ${sub || sec}`, chapter: 8, rulebook: true, text: l })
+  }
+  return out
+}
+// The replacements on record: [{ id (the old Decision), text (its words), by, now (the new decision's words), chapters }].
+export function replacements(gdd, rec = {}) {
+  const ds = listDecisions(gdd)
+  const noted = rec.replaced || {}
+  return ds.filter(d => d.replaced).map(d => {
+    const now = ds.find(x => x.id === d.by)
+    return { id: d.id, text: d.text, by: d.by, now: now ? now.text : '', chapters: Array.isArray(noted[d.id] && noted[d.id].chapters) ? noted[d.id].chapters : [] }
+  })
+}
+export function copiesOf(rep, sources) {
+  const kw = keyWords(rep.text)
+  if (!kw.length) return []
+  const need = Math.max(3, Math.ceil(kw.length / 4))
+  const seen = new Set()
+  const out = []
+  for (const s of sources) {
+    if (s.decision && (s.decision === rep.id || s.decision === rep.by)) continue
+    const have = new Set(keyWords(s.text))
+    const shared = kw.filter(w => have.has(w)).length
+    if (shared < (rep.chapters.includes(s.chapter) ? Math.max(3, need - 1) : need)) continue
+    const id = copyId(rep.id, s.file, s.text)
+    if (seen.has(id)) continue
+    seen.add(id)
+    out.push({ id, kind: 'copy', replaced: rep.id, file: s.file, where: s.where, chapter: s.chapter, ...(s.decision ? { decision: s.decision } : {}), text: s.text, rule: rep.text, now: rep.now })
+  }
+  return out
+}
+// Every copy of every replaced rule found in the record now.
+export function copyItems(gdd, rulebook, rec = {}) {
+  const sources = copySources(gdd, rulebook)
+  return replacements(gdd, rec).flatMap(rep => copiesOf(rep, sources))
+}
+// The copies still to rule: never ruled, or ruled "rewritten" while the line still reads the same (again: true).
+// only = a file: only the copies in it (rules-done: the rulebook).
+export function copiesDue(gdd, rulebook, rec = {}, only = null) {
+  const ruled = rec.copies || {}
+  return copyItems(gdd, rulebook, rec)
+    .filter(c => !only || c.file === only)
+    .filter(c => !ruled[c.id] || ruled[c.id].ruling === 'rewritten')
+    .map(c => (ruled[c.id] ? { ...c, again: true } : c))
+}
+
+// A copy rewritten in place. Returns { text, line } (line = the line as written now) or { text, missing: true }.
+function rewriteCopy(text, it, words, day) {
+  const body = copyBody(words)
+  if (it.file === RULEBOOK_FILE) {
+    const lines = nl(text).split('\n')
+    let sec = null
+    for (let i = 0; i < lines.length; i++) {
+      const h2 = lines[i].match(/^##\s+(.+)$/)
+      if (h2) sec = clean(h2[1])
+      if (sec === 'Development Log' || clean(lines[i]) !== it.text) continue
+      const pre = lines[i].match(LIST_MARK)
+      lines[i] = `${pre ? pre[0] : lines[i].match(/^\s*/)[0]}${body}`
+      // (the part stays BMUZ's when it was: its mark follows the new text, so a later write replaces it cleanly)
+      return { text: M.refreshMarks(nl(text), lines.join('\n')), line: clean(lines[i]) }
+    }
+    return { text, missing: true }
+  }
+  if (it.decision) {
+    const lines = nl(text).split('\n')
+    const at = lines.findIndex(l => l.trim() === '## Decisions')
+    for (let i = at + 1; at >= 0 && i < lines.length && !/^##\s/.test(lines[i]); i++) {
+      const m = lines[i].match(/^(\s*-\s+)(.*)$/)
+      if (!m || clean(m[2]) !== it.text) continue
+      // (a Decision is the record of what was said: struck where it stands, the rewrite beside it, never deleted)
+      lines[i] = `${m[1]}~~${it.text}~~ · Rewritten: ${body} (${day})`
+      return { text: lines.join('\n'), line: clean(lines[i].slice(m[1].length)) }
+    }
+    return { text, missing: true }
+  }
+  let line = null
+  const out = editLines(text, (l, n) => {
+    if (line !== null || n !== it.chapter || clean(l) !== it.text) return l
+    const pre = l.match(LIST_MARK)
+    line = `${pre ? pre[0] : l.match(/^\s*/)[0]}${body}`
+    return line
+  })
+  return line === null ? { text, missing: true } : { text: out.text, line: clean(line) }
+}
+const hasLine = (text, it) => (it.decision ? listDecisions(text).some(d => !d.replaced && d.text === it.text) : nl(text).split('\n').some(l => clean(l) === it.text))
 
 // ---- The command line ----
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])

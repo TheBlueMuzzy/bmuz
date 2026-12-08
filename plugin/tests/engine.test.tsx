@@ -4653,6 +4653,19 @@ test('F246: a decision that replaces an earlier one passes "replaces" to the wri
   expect(events(w).find((j: any) => j.ev === 'decision')).toMatchObject({ replaces: 'd-111111', replaced: 'd-111111' })
 })
 
+test('F246: a stage switch keeps the replacements and every copy\'s ruling, so a copy ruled in one stage is not asked again in the next', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => ({ result: { questions: e.questions, answers: { [e.questions[0].question]: 'On to Define' } } }))
+  const { w } = staged(on, 'ideate', { current: 'bricks', status: 'working', finished: ['spark', 'experience'], results: { brief: 'a lighthouse', slug: 'lighthouse' }, resultsBy: { spark: { brief: 'a lighthouse', slug: 'lighthouse' } } })
+  const rec = { pending: [], ruled: [], sweep: null, conflicts: {}, settled: [], replaced: { 'd-111111': { by: 'd-222222', chapters: [8], at: '2026-12-07' } }, copies: { 'c-aaaaaa': { ruling: 'true', why: 'a different rule', at: '2026-12-07' } } }
+  w.files['/proj/.bmuz/record.json'] = JSON.stringify(rec)
+  await start($, true)
+  await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { found: 'a storm' } } as any)
+  await turn($, 't1')
+  expect(JSON.parse(w.files['/proj/bmuz.json']).pipeline).toBe('define')
+  expect(JSON.parse(w.files['/proj/.bmuz/record.json'])).toEqual({ pending: [], ruled: [], sweep: null, conflicts: {}, settled: [], replaced: rec.replaced, copies: rec.copies })
+})
+
 // ---- F245: a reply that asks back is not an answer (Sirius Smugglers, Design 3.2 The Rulebook, 2026-12-07: two "what
 // question am I answering?" replies were stored as answers to a bare "Is that right?", and Claude's reworded box was
 // refused). The replies below are the night's own, word for word (tests/fixtures/f245-sirius-rulebook.json). ----

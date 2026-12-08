@@ -344,7 +344,8 @@ async function finishSwitch($: any, dir: string, root: string, sw: any, sessionI
   for (const f of files.slice(2)) if (await $.fs.exists(`${bmuz}/${f}`)) await $.process.run(['node', `${root}/scripts/rm.mjs`, `${bmuz}/${f}`])
   // (the new stage starts with nothing waiting; the clashes still on the card, and the ones the creative settled, stay)
   const oldRec = await readJson($, `${arch}/record.json`)
-  if (oldRec) await $.fs.write(`${bmuz}/record.json`, JSON.stringify({ pending: [], ruled: [], sweep: null, conflicts: oldRec.conflicts || {}, settled: oldRec.settled || [] }, null, 2))
+  // (F246: and the replacements and every copy's ruling, so a copy ruled in Design isn't asked again in Develop)
+  if (oldRec) await $.fs.write(`${bmuz}/record.json`, JSON.stringify({ pending: [], ruled: [], sweep: null, conflicts: oldRec.conflicts || {}, settled: oldRec.settled || [], ...(oldRec.replaced ? { replaced: oldRec.replaced } : {}), ...(oldRec.copies ? { copies: oldRec.copies } : {}) }, null, 2))
   // 2. The stage list, 3. bmuz.json, 4. the new stage's state and the first line of its journal.
   const stages = (await readJson($, `${bmuz}/stages.json`)) || []
   const now = await $.clock.now()

@@ -3119,14 +3119,28 @@ export const PASSING_RULE = `In passing: when the creative decides something or 
 // chapters in "reconciles"), the items of the chapters it touched wait in .bmuz/record.json. The engine doesn't move on
 // while any wait: step_done is refused (no try used), and between steps it asks for the rulings in a turn of its own.
 export const RECORD_TOOL = 'mcp__bmuz__record'
-export const RECORD_RULINGS = { question: ['answered', 'open', 'moot'], fixed: ['true', 'conflict'] }
+// (F246: "copy", a line that may still say a rule a correction replaced: rewritten · true)
+export const RECORD_RULINGS = { question: ['answered', 'open', 'moot'], fixed: ['true', 'conflict'], copy: ['rewritten', 'true'] }
 // (asked again at most this many times when a turn ends with items still waiting; then the run stops and says so)
 export const RECORD_ASKS = 3
 const recordWhere = it => (it.name ? it.name : it.chapter ? `chapter ${it.chapter}` : 'no chapter')
+const cut = (t, n) => { const s = String(t ?? '').replace(/\s+/g, ' ').trim(); return s.length > n ? `${s.slice(0, n - 1)}… (long: Read the whole line)` : s }
 export function recordLines(items) {
-  return (items || []).map(it => `- ${it.id} · ${recordWhere(it)} · ${it.kind === 'fixed' ? `Fixed: ${it.text} → true · conflict` : `question: ${it.text} → answered · open · moot`}`).join('\n')
+  const list = items || []
+  const out = list.filter(it => it.kind !== 'copy').map(it => `- ${it.id} · ${recordWhere(it)} · ${it.kind === 'fixed' ? `Fixed: ${it.text} → true · conflict` : `question: ${it.text} → answered · open · moot`}`)
+  // (F246: the copies under the rule they copy, the old and the new rule said once for all of them)
+  const groups = new Map()
+  for (const it of list.filter(x => x.kind === 'copy')) {
+    if (!groups.has(it.replaced)) groups.set(it.replaced, [])
+    groups.get(it.replaced).push(it)
+  }
+  for (const [id, cs] of groups) {
+    out.push(`Copies of a replaced rule: ${id} said "${cut(cs[0].rule, 400)}", and is replaced by "${cut(cs[0].now, 400)}". Each line below may still say what it said:`)
+    for (const it of cs) out.push(`- ${it.id} · ${it.where || it.file} · copy: "${cut(it.text, 300)}"${it.again ? ' (ruled "rewritten" before, but it still reads the same)' : ''} → rewritten · true`)
+  }
+  return out.join('\n')
 }
-const RECORD_HOW = `Call ${RECORD_TOOL} {"rulings": [{"id": "q-…", "ruling": "answered", "answer": "what answers it", "source": "where it says so"}, {"id": "q-…", "ruling": "open", "why": "…"}, {"id": "q-…", "ruling": "moot", "why": "why it no longer matters"}, {"id": "f-…", "ruling": "conflict", "other": "the other side, quoted word for word", "source": "where it says so"}, {"ids": ["f-…", "f-…"], "ruling": "true"}]}: a question → answered · open · moot; a Fixed line → true · conflict. Every id gets its own ruling (a group names each id); nothing is ruled for you and nothing is matched by its words. Rule from what the record and the material really say (the GDD, the rulebook, the art, the creative's words): an answer given in other words is still "answered".`
+const RECORD_HOW = `Call ${RECORD_TOOL} {"rulings": [{"id": "q-…", "ruling": "answered", "answer": "what answers it", "source": "where it says so"}, {"id": "q-…", "ruling": "open", "why": "…"}, {"id": "q-…", "ruling": "moot", "why": "why it no longer matters"}, {"id": "f-…", "ruling": "conflict", "other": "the other side, quoted word for word", "source": "where it says so"}, {"ids": ["f-…", "f-…"], "ruling": "true"}, {"id": "c-…", "ruling": "rewritten", "text": "the whole line as it should read with the new rule"}, {"id": "c-…", "ruling": "true", "why": "why it still holds"}]}: a question → answered · open · moot; a Fixed line → true · conflict; a copy of a replaced rule → rewritten (with "text": the engine writes it in place, where it stands) · true (with "why": it doesn't say the old rule, or still holds). Every id gets its own ruling (a group names each id); nothing is ruled for you and nothing is matched by its words. Rule from what the record and the material really say (the GDD, the rulebook, the art, the creative's words): an answer given in other words is still "answered", and a copy that says the old rule in other words still needs rewriting.`
 // The step_done refusal while items wait (null = none wait).
 export function recordHold(items) {
   if (!items || !items.length) return null
@@ -3149,6 +3163,9 @@ export function recordLook(p, items, vars = {}) {
     const note = reconcileNote(s)
     if (note) lines.push(`  ${note}`)
   }
+  // (F246: copies of a replaced rule sit in the GDD and the rulebook; a rewrite gives the WHOLE line, so read it first)
+  const copyFiles = [...new Set((items || []).filter(i => i.kind === 'copy').map(i => i.file).filter(Boolean))]
+  if (copyFiles.length) lines.push(`- Copies of a replaced rule are in ${copyFiles.join(' and ')}: Read the whole line before you rule it; "rewritten" gives the whole line as it should read now.`)
   return lines
 }
 // The engine's own message between steps: rule what's waiting before the next step starts. look = recordLook's lines.

@@ -165,3 +165,146 @@ test('a decision that says it corrects an earlier one but names none is refused:
   const ok = decide(dir, { decision: 'A new Cargo replaces a sprung Snare on its Port', chapters: [8] })
   assert.equal(ok.code, 0, ok.stdout)
 })
+
+// ---- Task 2: every copy queued (a new record-check item kind, "copy": rewritten · true) ----
+// (the stand-in's other copy of the old rule: a Decision said earlier, in other words — Sirius's "Bartering on an already
+// face-up Contract gives none of this")
+const COPY_DECISION = '2026-12-06 · Flipping a face-down Order you cannot fill yet: your Clue comes back, +1 Fuel, your action board clears; trading on an Order already face up gives none of this (you said: "the bonus is only for flipping one")'
+function withCopyDecision() {
+  const s = standIn()
+  const lines = s.gdd.split('\n')
+  const at = lines.findIndex(l => l === `- ${OTHER[2]}`)
+  lines.splice(at + 1, 0, `- ${COPY_DECISION}`)
+  return { gdd: lines.join('\n'), rb: s.rb }
+}
+const replaceWin = dir => decide(dir, { ...CORRECTION, replaces: 'only win by trading on an Order that is already face up' })
+const copies = dir => readRec(dir).pending.filter(p => p.kind === 'copy')
+const C2 = 'C.2 Order, face up, you hold its 3 Cargo symbols: YOU WIN. This is the only way to win by Order.'
+
+test('the miss: replacing the win decision queues every copy of the old rule — the rulebook Flow\'s C.2 line, chapter 4\'s loop line, the chapter 8 summary and the earlier Decision that said it again — and not lines that only share a word or two', () => {
+  const dir = project(withCopyDecision())
+  const r = replaceWin(dir)
+  assert.equal(r.code, 0, r.stdout)
+  const cs = copies(dir)
+  const has = (file, re) => cs.find(c => c.file === file && re.test(c.text))
+  const flow = has('.planning/design/RULEBOOK.md', /C\.2 Order, face up, you hold its 3 Cargo symbols: YOU WIN\. This is the only way to win by Order\./)
+  assert.ok(flow, `the Flow's C.2 line is queued (queued: ${cs.map(c => c.where).join(' | ')})`)
+  assert.equal(flow.where, 'RULEBOOK · The Flow')
+  const loop = has('.planning/GDD.md', /C\.2 face-up Order and you hold its 3 Cargo = WIN/)
+  assert.ok(loop, 'chapter 4\'s loop line is queued')
+  assert.equal(loop.chapter, 4)
+  assert.equal(loop.where, 'GDD ch 4 · The Core Loop')
+  assert.ok(cs.find(c => c.chapter === 8 && /The Flow/.test(c.text)), 'the chapter 8 summary of the Flow is queued')
+  assert.ok(cs.find(c => c.where === 'GDD Decisions' && /Flipping a face-down Order you cannot fill yet/.test(c.text)), 'the earlier Decision that says it again is queued')
+  for (const c of cs) {
+    assert.match(c.id, /^c-[0-9a-f]{6}$/)
+    assert.equal(c.replaced, r.out.replaced)
+    assert.match(c.rule, /A found Order is flipped face up/)
+    assert.match(c.now, /Correction: you win by trading on an Order face up OR face down/)
+  }
+  // not a copy: a line that only shares a word or two with the old rule
+  assert.ok(!cs.some(c => /Deal 2 Orders and 10 Cargo face down/.test(c.text)), 'the setup line is not a copy')
+  assert.ok(!cs.some(c => /A Snare you place always goes face down/.test(c.text)), 'the Snare decision is not a copy')
+  assert.ok(!cs.some(c => /Correction: you win/.test(c.text)), 'the new decision is not a copy of the old one')
+  assert.ok(!cs.some(c => /A found Order is flipped/.test(c.text)), 'the replaced decision itself is marked, not queued')
+  // the ids are stable: the same copy found again is the same item
+  assert.deepEqual(R.copyItems(readGdd(dir), readRb(dir), readRec(dir)).map(c => c.id).sort(), cs.map(c => c.id).sort())
+})
+
+test('copy rulings: "true" needs why; "rewritten" with "text" writes the line in place (the rulebook part stays BMUZ\'s); "rewritten" without text while the line still reads the same is refused; one bad ruling applies nothing', () => {
+  const dir = project(withCopyDecision())
+  replaceWin(dir)
+  const cs = copies(dir)
+  const flow = cs.find(c => c.text === `5. ${C2}`)
+  assert.ok(flow, cs.map(c => c.text).join(' | '))
+  const loop = cs.find(c => c.chapter === 4)
+  const rbBefore = readRb(dir)
+  const gddBefore = readGdd(dir)
+  // "true" without why, and "rewritten" without text on an unchanged line: refused, nothing applied
+  let r = run(recScript, dir, 'rule', JSON.stringify({ rulings: [{ id: loop.id, ruling: 'true' }, { id: flow.id, ruling: 'rewritten' }] }))
+  assert.equal(r.code, 1)
+  assert.match(r.out.say, /"true" needs "why"/)
+  assert.match(r.out.say, /still reads the same/)
+  assert.equal(readRb(dir), rbBefore)
+  assert.equal(readGdd(dir), gddBefore)
+  // "rewritten" with text the same as the line is no rewrite
+  r = run(recScript, dir, 'rule', JSON.stringify({ rulings: [{ id: flow.id, ruling: 'rewritten', text: C2 }] }))
+  assert.equal(r.code, 1)
+  assert.match(r.out.say, /the same words/)
+  // a real rewrite: in place, its number kept, the part still BMUZ's (its mark follows the new text)
+  const NEW_C2 = 'C.2 Order, face up or face down, you hold its 3 Cargo symbols: YOU WIN (a face-down Order is flipped first).'
+  const rest = cs.filter(c => c.id !== flow.id)
+  r = run(recScript, dir, 'rule', JSON.stringify({ rulings: [{ id: flow.id, ruling: 'rewritten', text: NEW_C2 }, { ids: rest.map(c => c.id), ruling: 'true', why: 'checked: says the new rule or a different one' }] }))
+  assert.equal(r.code, 0, r.stdout)
+  const rb = readRb(dir)
+  assert.ok(rb.split('\n').includes(`5. ${NEW_C2}`), 'the Flow line now says the new rule, numbered as before')
+  assert.ok(!rb.includes(C2), 'the old words are gone')
+  assert.equal(M.readBlocks(rb)['rb:flow'].edited, false, 'the Flow is still BMUZ\'s part')
+  assert.deepEqual(readRec(dir).pending.filter(p => p.kind === 'copy'), [])
+  assert.equal(readRec(dir).copies[flow.id].ruling, 'rewritten')
+  assert.match(G.readList(readGdd(dir), 'Changes').pop(), /record check.*1 copy of a replaced rule rewritten/)
+})
+
+test('a copy ruled once is not asked again; one that comes back (a rewrite undone by a later write) or a new copy is queued again; the rewrite itself is not', () => {
+  const dir = project(withCopyDecision())
+  replaceWin(dir)
+  const cs = copies(dir)
+  const flow = cs.find(c => c.text === `5. ${C2}`)
+  const NEW_C2 = 'C.2 Order, face up or face down, you hold its 3 Cargo symbols: YOU WIN.'
+  let r = run(recScript, dir, 'rule', JSON.stringify({ rulings: [{ id: flow.id, ruling: 'rewritten', text: NEW_C2 }, { ids: cs.filter(c => c.id !== flow.id).map(c => c.id), ruling: 'true', why: 'checked' }] }))
+  assert.equal(r.code, 0, r.stdout)
+  // nothing changed: a queue finds nothing new (not the rewritten line either, though it shares the words)
+  const cp = join(dir, '.bmuz', 'checkpoint-x.json')
+  writeFileSync(cp, JSON.stringify({ '.planning/GDD.md': readGdd(dir) }))
+  r = run(recScript, dir, 'queue', JSON.stringify({ checkpoint: '.bmuz/checkpoint-x.json', step: 'x' }))
+  assert.equal(r.code, 0, r.stdout)
+  assert.deepEqual(copies(dir), [])
+  // a later rulebook write puts the old line back: it waits again, flagged as rewritten but unchanged
+  writeFileSync(join(dir, '.planning', 'design', 'RULEBOOK.md'), readRb(dir).replace(NEW_C2, C2))
+  r = run(recScript, dir, 'queue', JSON.stringify({ checkpoint: '.bmuz/checkpoint-x.json', step: 'sections-rb' }))
+  const back = copies(dir)
+  assert.equal(back.length, 1)
+  assert.equal(back[0].id, flow.id)
+  assert.equal(back[0].again, true)
+  // a new line saying the old rule in other words is a new copy
+  writeFileSync(join(dir, '.planning', 'design', 'RULEBOOK.md'), readRb(dir).replace('Gain 1 Fuel.', 'Gain 1 Fuel. Remember: you only win by trading on an Order already face up while you hold its 3 Cargo.'))
+  r = run(recScript, dir, 'queue', JSON.stringify({ checkpoint: '.bmuz/checkpoint-x.json', step: 'sections-rb' }))
+  assert.ok(copies(dir).some(c => /Remember: you only win/.test(c.text)))
+})
+
+test('a Decision that copied the old rule, ruled "rewritten", is struck where it stands with its rewrite beside it, never deleted', () => {
+  const dir = project(withCopyDecision())
+  replaceWin(dir)
+  const cs = copies(dir)
+  const dec = cs.find(c => c.where === 'GDD Decisions')
+  const r = run(recScript, dir, 'rule', JSON.stringify({ rulings: [{ id: dec.id, ruling: 'rewritten', text: 'Flipping a face-down Order you cannot fill yet gives the bonus; you can still win on it if you hold its 3 Cargo' }, { ids: cs.filter(c => c.id !== dec.id).map(c => c.id), ruling: 'true', why: 'checked' }] }))
+  assert.equal(r.code, 0, r.stdout)
+  const line = G.readList(readGdd(dir), 'Decisions').find(l => l.includes('Flipping a face-down Order you cannot fill yet: your Clue comes back'))
+  assert.ok(line, 'the old Decision line is still there')
+  assert.match(line, /^~~2026-12-06 · Flipping .*~~ · Rewritten: Flipping a face-down Order you cannot fill yet gives the bonus; you can still win on it if you hold its 3 Cargo \(\d{4}-\d\d-\d\d\)$/)
+})
+
+test('engine: a copy\'s words name where it is, the line, the old and the new rule once per replacement, and its rulings (rewritten · true)', () => {
+  assert.deepEqual(E.RECORD_RULINGS.copy, ['rewritten', 'true'])
+  assert.deepEqual(R.RULINGS.copy, ['rewritten', 'true'])
+  const items = [
+    { id: 'c-aaaaaa', kind: 'copy', replaced: 'd-111111', file: '.planning/design/RULEBOOK.md', where: 'RULEBOOK · The Flow', text: `5. ${C2}`, rule: 'the old rule', now: 'the new rule' },
+    { id: 'c-bbbbbb', kind: 'copy', replaced: 'd-111111', file: '.planning/GDD.md', where: 'GDD ch 4 · The Core Loop', chapter: 4, text: LOOP_LINE, rule: 'the old rule', now: 'the new rule', again: true },
+  ]
+  const lines = E.recordLines(items)
+  assert.equal(lines.split('the old rule').length - 1, 1, 'the old rule is said once for its copies')
+  assert.match(lines, /d-111111/)
+  assert.match(lines, /c-aaaaaa · RULEBOOK · The Flow · copy: "5\. C\.2 Order/)
+  assert.match(lines, /rewritten · true/)
+  assert.match(lines, /c-bbbbbb .*ruled "rewritten" before, but it still reads the same/)
+  assert.match(E.recordHold(items), /"text"/)
+})
+
+test('engine: the record turn\'s "where to look" names the rulebook when a copy there waits', () => {
+  const p = { id: 'design', steps: [{ id: 'sections', kind: 'talk', needs: [] }] }
+  const items = [{ id: 'c-aaaaaa', kind: 'copy', replaced: 'd-111111', file: '.planning/design/RULEBOOK.md', where: 'RULEBOOK · The Flow', text: `5. ${C2}`, rule: 'old', now: 'new', step: 'sections' }]
+  const look = E.recordLook(p, items).join('\n')
+  assert.match(look, /\.planning\/design\/RULEBOOK\.md/)
+  assert.match(look, /Read the whole line/)
+  assert.doesNotMatch(E.recordLook(p, [{ id: 'q-1', kind: 'question', text: 'x', step: 'sections' }]).join('\n'), /RULEBOOK/)
+})
