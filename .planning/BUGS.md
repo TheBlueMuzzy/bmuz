@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 13 (P0 0 · P1 4 · P2 4 · P3 5)
+Open: 14 (P0 0 · P1 4 · P2 5 · P3 5)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -83,6 +83,12 @@ Variations check thinks the kept core loop missed
 Steps: 1. Core loop C01 played and kept by Muzzy 2026-12-06 ("feels great… core loop confirmed"); GDD Decisions has "C01 Core loop (v3): kept" 2. C01 was made by hand and moved into sketches.json as a one-time transfer (id C01, made: by hand, status: built, no "kind": "core") 3. Step 'variations': Muzzy approved the order S02 · S03 · S05 · S04 (all feel sketches) 4. step_done with that plan · Expected: The check sees the core loop as kept and accepts the feel sketches · Actual: design.mjs refuses every feel sketch: \"the core loop hasn't been kept (it missed and was moved on from)\". Likely it looks for a \"kind\": \"core\" page with a kept verdict, which the hand-made C01 entry doesn't carry · How often: every time
 Evidence: .planning/research/sketches/sketches.json C01 entry; .planning/GDD.md Decisions line 'C01 Core loop (v3): kept'; .bmuz/state.json line 79
 <!-- /bmuz bug:b016 -->
+
+### B017 · P2 · open · found 2026-12-09 in Sirius Smugglers, Design · 1 of 10 · Variation Sketches
+<!-- bmuz bug:b017 · d8eb2b01 -->
+Engine keeps nagging after a step is BLOCKED
+Steps: 1. Step 'variations': step_done refused 3 times by design.mjs (B016) 2. Engine replies BLOCKED: 'Stop and tell the creative in one line' 3. Claude tells the creative in one line and ends the turn · Expected: The run waits quietly for the fix and the creative's 'bmuz go' · Actual: The engine re-sends 'The turn ended without the question box or step_done… carry on with the step' every turn, though step_done can only fail again · How often: every time
+<!-- /bmuz bug:b017 -->
 
 ## Fixed (newest first)
 ### B010 · P1 · won't fix 2026-12-06 · not a bug, withdrawn · found 2026-12-06 in Sirius Smugglers, Design · 1 of 10 · Sketches, Round 1
