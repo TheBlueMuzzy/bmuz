@@ -1,5 +1,5 @@
 # BMUZ — Bugs
-Open: 12 (P0 0 · P1 3 · P2 4 · P3 5)
+Open: 13 (P0 0 · P1 4 · P2 4 · P3 5)
 
 ## Open
 ### B001 · P1 · open · found 2026-11-15 in Sirius Smugglers, Define · 7 of 8 · Scope, First Pass
@@ -76,6 +76,13 @@ Steps: 1. Design, The Rulebook, sections step 2. A section is shown (design.rule
 Rulebook asks questions the rules already answer
 Steps: 1. Design, The Rulebook, sections step, with the creative's rulebook already read 2. Ask design.rulebook.names ("What do players call each thing and each action?") · Expected: BMUZ drafts the keyword list from the rules and only asks the creative to check it · Actual: A broad open question; Muzzy: \"you have a rulebook that already tells you what things are called, so this is a waste of my time and frustrating to boot\" (same with the secrets question) · How often: every time
 <!-- /bmuz bug:b015 -->
+
+### B016 · P1 · open · found 2026-12-09 in Sirius Smugglers, Design · 1 of 10 · Variation Sketches
+<!-- bmuz bug:b016 · 0cc51582 -->
+Variations check thinks the kept core loop missed
+Steps: 1. Core loop C01 played and kept by Muzzy 2026-12-06 ("feels great… core loop confirmed"); GDD Decisions has "C01 Core loop (v3): kept" 2. C01 was made by hand and moved into sketches.json as a one-time transfer (id C01, made: by hand, status: built, no "kind": "core") 3. Step 'variations': Muzzy approved the order S02 · S03 · S05 · S04 (all feel sketches) 4. step_done with that plan · Expected: The check sees the core loop as kept and accepts the feel sketches · Actual: design.mjs refuses every feel sketch: \"the core loop hasn't been kept (it missed and was moved on from)\". Likely it looks for a \"kind\": \"core\" page with a kept verdict, which the hand-made C01 entry doesn't carry · How often: every time
+Evidence: .planning/research/sketches/sketches.json C01 entry; .planning/GDD.md Decisions line 'C01 Core loop (v3): kept'; .bmuz/state.json line 79
+<!-- /bmuz bug:b016 -->
 
 ## Fixed (newest first)
 ### B010 · P1 · won't fix 2026-12-06 · not a bug, withdrawn · found 2026-12-06 in Sirius Smugglers, Design · 1 of 10 · Sketches, Round 1
