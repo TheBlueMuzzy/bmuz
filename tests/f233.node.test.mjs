@@ -210,7 +210,6 @@ test('6b: Open Ideas\' vague questions are gone; the smallest-version question s
 })
 
 test('6d: a free question ends with "Type your answer below."; the nudge writes an open question again, last', () => {
-  assert.equal(script.lines[E.TYPE_LINE].text, 'Type your answer below.')
   const step = { id: 'feelings' }
   const missing = [{ id: 'define.feelings.match', text: 'That sounds closest to **challenge**.' }]
   const ask = { id: 'define.feelings.know', text: 'How would we know a player feels it?\n\nType your answer below.' }

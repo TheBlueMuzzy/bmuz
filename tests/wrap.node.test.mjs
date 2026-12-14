@@ -82,7 +82,7 @@ test('wrap: the journal rebuild ends where the motor did; undo runs a skipped st
 test('wrap: the talk prompt offers the wrap-up with "Keep going" first; an auto run keeps going; recap shows earlier results', () => {
   const words = E.talkPrompt(step('feel'), 'craft', '', false, [], { recap: { brief: 'a lighthouse', none: null }, wrap: { next: 'theme dig', to: 'the brick board' } })
   assert.match(words, /Collected so far by earlier steps \(build on it; don't ask it again\): \{"brief":"a lighthouse"\}/)
-  assert.match(words, /"Keep going \(next: theme dig\), or wrap up now \(what's collected is saved, then the brick board\)\?" with the options "Keep going" first and "Wrap up"/)
+  assert.match(words, /"Keep going \(next: theme dig\), or wrap up now \(what's collected is saved, then the brick board\)\?", and end your turn/)
   assert.match(words, /add "wrap": true to the result/)
   const auto = E.talkPrompt(step('feel'), 'craft', '', true, [], { wrap: { next: 'x', to: 'y' } })
   assert.match(auto, /in an auto run keep going/)

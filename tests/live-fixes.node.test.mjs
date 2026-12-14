@@ -11,7 +11,8 @@ test('fix 1: an auto run refuses AskUserQuestion and says to take the default an
   const v = E.judgeTool(P, atName, { tool: 'AskUserQuestion' }, { auto: true })
   assert.equal(v.allow, false)
   assert.match(v.why, /auto run, nobody is here to answer.*"asks"/)
-  assert.equal(E.judgeTool(P, atName, { tool: 'AskUserQuestion' }, { auto: false }).allow, true)
+  // (F247: a live run refuses it too: BMUZ asks with its own card)
+  assert.deepEqual(E.judgeTool(P, atName, { tool: 'AskUserQuestion' }, { auto: false }), { allow: false, why: E.ASK_REFUSAL })
 })
 
 test('fix 1: the talk prompt of an auto run forbids asking, in the tool and in plain text', () => {

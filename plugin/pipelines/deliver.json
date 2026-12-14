@@ -25,7 +25,7 @@
     {
       "id": "notready", "kind": "talk", "needs": ["check"], "when": "{missing}", "no": "5.1", "title": "Release Check",
       "description": "Not ready yet: finish it first, or move it to the next stage?",
-      "tools": ["AskUserQuestion", "ToolSearch", "Read"], "lines": ["deliver.notready.box"], "opening": ["deliver.notready.box"], "must": ["deliver.notready.box"],
+      "tools": ["ToolSearch", "Read"], "lines": ["deliver.notready.box"], "opening": ["deliver.notready.box"], "must": ["deliver.notready.box"],
       "craft": "craft/deliver-notready.md", "results": ["choice"],
       "done": { "type": "script-ok", "run": ["node", "{plugin}/scripts/deliver.mjs", "choice", "{choice}", "{auto}"] }
     },
@@ -44,7 +44,7 @@
     {
       "id": "polish", "kind": "talk", "needs": ["decide"], "when": "{polish}", "no": "5.2", "title": "Polish & Stand-ins",
       "description": "Which placeholders to polish before this build",
-      "tools": ["AskUserQuestion", "ToolSearch", "Read"], "lines": ["deliver.standins", "deliver.standins.box"], "opening": ["deliver.standins", "deliver.standins.box"],
+      "tools": ["ToolSearch", "Read"], "lines": ["deliver.standins", "deliver.standins.box"], "opening": ["deliver.standins", "deliver.standins.box"],
       "craft": "craft/deliver-polish.md", "results": ["picked"]
     },
     {

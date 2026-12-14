@@ -466,12 +466,13 @@ export async function liveLinkProblem(dir, link, mode) {
     const js = journalOf(dir)
     let from = -1
     js.forEach((j, i) => { if (j.ev === 'step.start' && j.step === 'walk') from = i })
-    // (F235 task 8: the ask for the link is a box — typed in it, the answer carries the line; after "Chat about this",
-    // their next message is journaled as typed for the line, as before)
+    // (F247: the ask for the link is BMUZ's card — typed in the chat box, the answer carries its line; a choice picked
+    // with words after its number carries them in "more". Older journals: Claude Code's box, or a free question.)
     const LINK = 'release.walk.link'
     const typed = js.slice(Math.max(from, 0))
-      .filter(j => j.ev === 'answer' && j.step === 'walk' && ((j.via === 'typed' && j.line === LINK) || (j.via === 'box' && Array.isArray(j.lines) && j.lines.includes(LINK))))
-      .map(j => (j.via === 'box' ? [...String(j.text || '').matchAll(/"="([^"]*)"/g)].map(m => m[1]).join(' ') : String(j.text || '')))
+      .filter(j => j.ev === 'answer' && j.step === 'walk' && (j.line === LINK || (Array.isArray(j.lines) && j.lines.includes(LINK))))
+      .filter(j => ['typed', 'card', 'box'].includes(j.via))
+      .map(j => (j.line === LINK ? String(j.text || '') : [...[...String(j.text || '').matchAll(/"="([^"]*)"/g)].map(m => m[1]), j.more || ''].join(' ')))
     const words = typed.join(' ').split(/\s+/).map(w => w.replace(/^[(<["']+/, '').replace(/[)>\]"'.,;!?]+$/, ''))
     if (from < 0 || !words.includes(url)) return `the link must be the creative's own: ${url} isn't in what the creative typed when asked for its link`
   } else {

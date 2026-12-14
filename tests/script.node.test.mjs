@@ -148,7 +148,7 @@ test('filling a line: slots, lists as · lines, numbered lists, [[ … ]] only w
   assert.equal(E.renderLine(script, 'nope', {}).error, 'there is no line "nope" in the script')
 })
 
-test('boxes: [if] options only when filled, [each] one option per item, 2–4 options or a plain refusal', () => {
+test('boxes: [if] options only when filled, [each] one option per item, 1–20 choices (F247: 1–9 written) or a plain refusal', () => {
   const next = E.renderLine(script, 'ideate.next', {})
   assert.deepEqual(next.box.options.map(o => o.label), ['Carry on in Ideate (Recommended)', 'I need to correct something'])
   const jump = E.renderLine(script, 'ideate.next', { jump: true, covers: 'your notes already cover the feelings, pitch and core loop' })
@@ -156,9 +156,10 @@ test('boxes: [if] options only when filled, [each] one option per item, 2–4 op
   const sk = E.renderLine(script, 'ideate.sketch.pick', { sketches: [{ name: 'Ball speed feel', question: 'Is fast fun?' }, { name: 'Two score layouts', question: 'Which reads on a phone?' }] })
   assert.equal(sk.box.multiSelect, true)
   assert.deepEqual(sk.box.options[0], { label: 'Ball speed feel', description: 'answers: Is fast fun?' })
-  assert.match(E.renderLine(script, 'ideate.sketch.pick', { sketches: [{ name: 'a', question: 'q' }] }).error, /would have 1 option/)
-  assert.match(E.renderLine(script, 'define.feelings.moments', { moments: ['a', 'b', 'c', 'd', 'e'] }).error, /would have 5 options/)
-  assert.deepEqual(E.renderLine(script, 'define.feelings.moments', { moments: ['your row survives the hail'] , extra: 1 }).error ? 'err' : 'ok', 'err')
+  assert.equal(E.renderLine(script, 'ideate.sketch.pick', { sketches: [{ name: 'a', question: 'q' }] }).box.options.length, 1)
+  const many = n => Array.from({ length: n }, (_, k) => ({ name: `s${k}`, question: 'q' }))
+  assert.equal(E.renderLine(script, 'ideate.sketch.pick', { sketches: many(12) }).error, undefined)
+  assert.match(E.renderLine(script, 'ideate.sketch.pick', { sketches: many(21) }).error, /would have 2\d choices; a card takes 1 to 20/)
 })
 
 test('word for word: bold marks, curly quotes, bullet signs and spacing don\'t count; a changed word does', () => {
@@ -169,22 +170,6 @@ test('word for word: bold marks, curly quotes, bullet signs and spacing don\'t c
   assert.deepEqual(E.unsaid([bullets], '- one\n- two'), [])
 })
 
-test('the box check: the script\'s box passes exactly; another question, other options or a lost description is refused with the box to ask', () => {
-  // (F245, B014: the box shows the pitch it asks about)
-  const r = E.renderLine(script, 'define.pitch.how', { pitch: 'Fill the night market\'s orders before the moon sets.' })
-  const pending = [{ id: r.id, n: 1, box: r.box }]
-  const asked = q => [{ question: r.box.question, header: r.box.header, multiSelect: false, options: r.box.options.map(o => ({ ...o })), ...q }]
-  assert.deepEqual(E.boxProblem(pending, asked({})), { used: ['define.pitch.how#1'] })
-  assert.match(E.boxProblem(pending, asked({ question: 'Happy with it?' })).why, /isn't the script's\. Ask exactly the box/)
-  assert.match(E.boxProblem(pending, asked({ options: [{ label: 'Keep it' }, { label: 'Change it' }] })).why, /must have exactly the script's options/)
-  assert.match(E.boxProblem(pending, asked({ options: [{ label: 'Keep it' }, { label: 'Change something' }] })).why, /descriptions/)
-  assert.match(E.boxProblem([], asked({})).why, /every question box in this step comes from the script/)
-  // two boxes in one call (Platform & Play), each used once
-  const a = E.renderLine(script, 'define.platform.who', {})
-  const b = E.renderLine(script, 'define.platform.ai', {})
-  const two = [{ id: a.id, n: 1, box: a.box }, { id: b.id, n: 2, box: b.box }]
-  assert.deepEqual(E.boxProblem(two, [{ ...a.box }, { ...b.box }].map(x => ({ question: x.question, multiSelect: x.multiSelect, options: x.options }))).used, ['define.platform.who#1', 'define.platform.ai#2'])
-})
 
 test('a pipeline\'s lines are checked against the script: unknown ids, an opening not among its lines, a gate box that approves first', () => {
   const p = { id: 't', version: 1, steps: [
@@ -235,7 +220,8 @@ test('a script step\'s prompt: the script rule, its lines, the opening first; no
   assert.match(E.sayNext({ kind: 'free', text: 'q?' }, false), /whole reply .* end your turn\. The creative's next chat message is the answer/)
   assert.match(E.sayNext({ kind: 'say', text: 'x'.repeat(400) }, false), /no question box in this turn/)
   assert.match(E.sayNext({ kind: 'say', text: 'short' }, false), /carry on with the step in this turn/)
-  assert.match(E.sayNext({ kind: 'box' }, true), /Auto run: nobody can answer the box/)
+  assert.match(E.sayNext({ kind: 'box' }, true), /Auto run: nobody can answer the card/)
+  assert.equal(E.sayNext({ kind: 'box' }, false), E.CARD_THEN)
 })
 
 test('a gate that sends the creative back tells that step what they answered; an "onBack" step runs only then', () => {

@@ -55,7 +55,7 @@ test('"handoff" is a talk-step setting: true or false, and the talk prompt asks 
   const words = E.talkPrompt({ ...talk, handoff: true, done: { type: 'result-has', key: 'verdict' } }, 'Review it.', '', false, [{ key: 'colour', answer: 'blue' }])
   assert.match(words, /"card":\{"title"/)
   assert.match(words, /Already decided \(use these, never ask them again\): colour = blue/)
-  assert.doesNotMatch(E.talkPrompt(talk, 'x', '', false), /card/)
+  assert.doesNotMatch(E.talkPrompt(talk, 'x', '', false), /"card":\{/)
 })
 
 const Q = (key, extra = {}) => ({ key, q: `What about ${key}?`, kind: 'choice', options: ['a', 'b'], ...extra })

@@ -83,15 +83,8 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   } else {
     console.log('✔ script.md (step-in lines)')
   }
-  // F236 task 2: no bare wait — the wait line says what it waits for, and every option that leads to one says "next, …"
-  const waits = E.waitProblems(script)
-  if (waits.length) {
-    bad++
-    console.log(`✘ script.md (waits): ${waits.length} problem${waits.length > 1 ? 's' : ''}`)
-    for (const x of waits) console.log(`  - ${x}`)
-  } else {
-    console.log('✔ script.md (waits)')
-  }
+  // (F236's wait checks are gone with the wait (F247): a way to answer by typing is a choice with its "hint:", and the
+  // card rules below check it)
   // F247: the card rules (docs/card-format.md): listed while script.md is rewritten to the format, refused once
   // engine.js CARD_RULES_ON is true (parseScript then puts them in its problems, which fail every pipeline above)
   if (!E.CARD_RULES_ON) {

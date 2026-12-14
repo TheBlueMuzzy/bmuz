@@ -47,7 +47,7 @@
     {
       "id": "approve", "kind": "talk", "needs": ["ready"], "no": "4.5", "title": "Play & Approve",
       "description": "Did it feel the way it should? Nothing is done without your OK",
-      "tools": ["AskUserQuestion", "ToolSearch", "Read", "Glob", "Grep"], "lines": ["develop.approve.box"], "must": ["develop.approve.box"],
+      "tools": ["ToolSearch", "Read", "Glob", "Grep"], "lines": ["develop.approve.box"], "must": ["develop.approve.box"],
       "craft": "craft/develop-approve.md", "results": ["answer", "tune"],
       "done": { "type": "script-ok", "run": ["node", "{plugin}/scripts/sprint.mjs", "approval", "{answer}", "{auto}"] }
     },

@@ -313,13 +313,13 @@ test('task 10: a journaled answer that ends with a command (sirius-live4, 11:20)
 })
 
 // ---- task 9: each scope box's tab is named after its feature ----
-test('task 9: define.scope.need\'s tab is its idea, whole words cut to 12 characters (live look 4: four tabs all "Scope")', () => {
+test('task 9: define.scope.need\'s name is its idea, whole words cut to 24 characters (F247: the card\'s step row; live look 4: four tabs all "Scope")', () => {
   const tab = idea => E.renderLine(script, 'define.scope.need', { idea }).box.header
-  assert.equal(tab('Online play with friends'), 'Online play')
-  assert.equal(tab('Tutorial with progressive hints'), 'Tutorial')
-  assert.equal(tab('Traps variant (face-down Trap cards)'), 'Traps')
-  assert.equal(tab('Asymmetrical smuggler powers'), 'Asymmetrical')
-  assert.equal(tab('Hyperspacejumping'), 'Hyperspaceju')
+  assert.equal(tab('Online play with friends'), 'Online play with friends')
+  assert.equal(tab('Tutorial with progressive hints'), 'Tutorial with')
+  assert.equal(tab('Traps variant (face-down Trap cards)'), 'Traps variant face-down')
+  assert.equal(tab('Asymmetrical smuggler powers'), 'Asymmetrical smuggler')
+  assert.equal(tab('Hyperspacejumpingthroughtheworld'), 'Hyperspacejumpingthrough')
   assert.equal(tab('AI'), 'AI')
   for (const idea of ['Online play with friends', 'Tutorial with progressive hints', 'a very long name with many words']) assert.ok(tab(idea).length <= E.HEADER_MAX)
   // every box in the script still fits its tab
@@ -363,42 +363,7 @@ test('task 8 (b): the script keeps no free question but the retired ones and the
   for (const p of PIPES) for (const s of p.steps) for (const id of s.lines || []) assert.notEqual(script.lines[id].kind, 'free', `${p.id}.${s.id}: ${id}`)
 })
 
-test('task 8 (c): every converted question keeps the script\'s words in its box, 2–4 options, a tab of 12 at most; "Chat about this" is told, never an option', () => {
-  const converted = ['ideate.idea', 'ideate.material', 'define.scope.someday', 'design.time', 'develop.setup.step', 'deliver.notes', 'release.walk.link', 'release.lookback']
-  for (const id of converted) {
-    const l = script.lines[id]
-    assert.equal(l.kind, 'box', id)
-    assert.ok(l.added, id)
-    assert.ok(l.box.options.length >= 2 && l.box.options.length <= 4, id)
-    assert.ok(l.box.header.length <= E.CARD_HEADER_MAX, id)
-    assert.ok(!l.box.options.some(o => /chat about this|type something/i.test(o.label)), id)
-  }
-  // the words are the free line's, a heading and its lines kept in the box's question
-  assert.equal(E.renderLine(script, 'ideate.idea', {}).box.question, "**Your Idea**\nTell me about your game in your own words: what it is, what you love about it, anything you remember. Half an idea is fine. If you're not sure yet, just say so.")
-  assert.match(E.renderLine(script, 'design.time', {}).box.question, /\*\*Change Over Time\*\*\nWhat changes during a game[^\n]*\n\n1\. What's different at the end/)
-  // a box's {example} is still required
-  assert.ok(E.needsExample(script, 'define.scope.someday', { first: 'the web' }))
-  // every added box has no fake typing option (the approved "I'll write my own — next, in your own words" boxes are
-  // followed by their own question box, so the engine lets the script's boxes through as written)
-  for (const id of Object.keys(script.lines).filter(id => script.lines[id].kind === 'box' && script.lines[id].added)) {
-    const b = script.lines[id].box
-    assert.equal(E.fakeTypeOptionProblem([{ question: b.question, options: b.options.map(o => ({ label: o.label, description: o.description })) }]), null, id)
-  }
-  // the rule every script step is told
-  assert.match(E.SCRIPT_RULE, /Every question is a question box/)
-  assert.match(E.SCRIPT_RULE, /"Chat about this" for a long or pasted one/)
-})
 
-test('task 8: "Chat about this" is read from Claude Code\'s answer; Claude is told what to write and the next message is the answer', () => {
-  const res = { isError: true, result: 'The user wants to clarify these questions.\n    This means they may have additional information, context or questions for you.\n    Start by asking them what they would like to clarify.\n\n    Questions asked:\n- "Anything else?"\n  (No answer provided)' }
-  assert.equal(E.isChatInstead(res), true)
-  assert.equal(E.isChatInstead({ isError: true, result: "The user doesn't want to proceed with this tool use." }), false)
-  assert.equal(E.isPersonDeclining(res), false)
-  assert.equal(E.isNobodyToAsk(res), false)
-  const words = E.renderLine(script, E.CHAT_LINE, {}).text
-  assert.equal(words, 'Go ahead: type or paste your answer as your next message.')
-  assert.match(E.chatNote('ideate.material', words), /their answer to "ideate\.material" comes as their next chat message.*Don't ask what they want to clarify.*write exactly this line as your whole reply — Go ahead/)
-})
 
 // ---- task 11: the research's two questions are boxes too (research.found "Does it change anything?", research.lost
 // "Ask again?") — the engine says them itself when the creative steps in, so no pipeline step lists them ----
@@ -424,16 +389,6 @@ test('task 11: research.found keeps the script\'s words in its box, "No, carry o
   assert.equal(lost.kind, 'box')
   assert.equal(lost.box.question, 'Your research on "how do co-op games end?" stopped when the window closed. Ask again?')
   assert.deepEqual(lost.box.options.map(o => o.label), ['Not now', 'Ask again'])
-  for (const l of [found, lost]) {
-    assert.ok(l.box.header.length <= E.CARD_HEADER_MAX)
-    assert.equal(E.fakeTypeOptionProblem([l.box]), null)
-  }
+  for (const l of [found, lost]) assert.ok(l.box.header.length <= E.CARD_HEADER_MAX)
 })
 
-test('task 11: the box\'s answer is read after its question — the option picked, or what they typed', () => {
-  const box = E.renderLine(script, 'research.found', { found: ['A "quoted" finding'] }).box
-  const res = a => ({ result: `User has answered your questions: "${box.question}"="${a}". You can now continue with the user's answers in mind.` })
-  assert.deepEqual(E.boxPick(box, res('No, carry on')), { option: 0, text: 'No, carry on' })
-  assert.deepEqual(E.boxPick(box, res('Yes')), { option: 1, text: 'Yes' })
-  assert.deepEqual(E.boxPick(box, res('make the weather help "both" gardens')), { option: -1, text: 'make the weather help "both" gardens' })
-})

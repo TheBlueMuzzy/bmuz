@@ -32,7 +32,9 @@ test('check 1: a tool from a later step is refused (out of order)', () => {
   const s = E.begin(at([]), E.stepById(P, 'name'), 1)
   assert.equal(E.judgeTool(P, s, { tool: 'Write' }).allow, false)
   assert.equal(E.judgeTool(P, s, { tool: 'Workflow' }).allow, false)
-  assert.equal(E.judgeTool(P, s, { tool: 'AskUserQuestion' }).allow, true)
+  // (F247: BMUZ asks with its own card; Claude Code's question box is refused in every BMUZ project)
+  assert.equal(E.judgeTool(P, s, { tool: 'AskUserQuestion' }).allow, false)
+  assert.equal(E.judgeTool(P, s, { tool: 'AskUserQuestion' }).why, E.ASK_REFUSAL)
   assert.equal(E.judgeTool(P, s, { tool: E.ENGINE_TOOL }).allow, true)
 })
 
@@ -42,11 +44,11 @@ test('check 12: the review step may read but not edit', () => {
   for (const t of ['Edit', 'Write', 'Bash', 'PowerShell', 'NotebookEdit']) assert.equal(E.judgeTool(P, s, { tool: t }).allow, false, t)
 })
 
-test('a gate allows only the question; helpers only their own tools', () => {
+test('a gate allows no tool (F247: BMUZ\'s card asks it); helpers only their own tools', () => {
   const g = E.begin(at(['name']), E.stepById(P, 'approve'), 1)
   assert.equal(g.status, 'waiting')
   assert.equal(E.judgeTool(P, g, { tool: 'Read' }).allow, false)
-  assert.equal(E.judgeTool(P, g, { tool: 'AskUserQuestion' }).allow, true)
+  assert.equal(E.judgeTool(P, g, { tool: 'AskUserQuestion' }).allow, false)
   const f = E.begin(at(['name', 'approve', 'plan']), E.stepById(P, 'hello'), 1)
   assert.equal(E.judgeTool(P, f, { tool: 'Write', agentId: 'a1' }).allow, true)
   assert.equal(E.judgeTool(P, f, { tool: 'Bash', agentId: 'a1' }).allow, false)

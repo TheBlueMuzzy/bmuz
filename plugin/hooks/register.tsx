@@ -34,9 +34,6 @@ let nudges = { key: '', n: 0 }
 let continues = { key: '', n: 0 }
 // (F245) The same count for "rule the creative's reply first", per reply held.
 let rulingNudges = { key: '', n: 0 }
-// '' | 'declined' (the creative closed the last question box without answering): their next chat message is the
-// answer, so the turn's open end isn't nudged. (An open ask for links, state.paste, isn't nudged either.)
-let quietWait = ''
 let quietTurn = false
 // F231 (live run 2026-11-10: the watchdog restarted the opening at 12:28 while its first question box waited on a
 // creative away until 14:31; the restart message, queued behind the open turn, arrived after they had answered).
@@ -3915,12 +3912,10 @@ export const register: Register = on => {
         } else if (E.cardHeld(ctx.state)) {
           // F247: BMUZ's card waits for the creative (open, or closed for "bmuz go"): no nudge
           await journal($, { ev: 'card.waiting', step: step.id, mode: E.cardHeld(ctx.state).mode })
-        } else if (quietWait || E.askOpen(ctx.state)) {
-          // The creative closed the question box (Esc, or "Type something" sent empty — Claude Code can't tell them
-          // apart), or a free question is open. Their answer comes next: no nudge (live look 2026-11-10: two nudges
-          // made Claude repeat "still paused" while the creative looked for a paste field).
-          await journal($, { ev: E.askOpen(ctx.state) ? 'ask.waiting' : 'ask.declined', step: step.id })
-          quietWait = ''
+        } else if (E.askOpen(ctx.state)) {
+          // A free question is open: their answer comes next, no nudge (live look 2026-11-10: two nudges made Claude
+          // repeat "still paused" while the creative looked for a paste field).
+          await journal($, { ev: 'ask.waiting', step: step.id })
         } else if (research.now && research.now.status === 'asked') {
           // F229: the research's "Does it change anything?" waits for the creative's next message: no nudge
           await journal($, { ev: 'research.waiting', step: step.id })
