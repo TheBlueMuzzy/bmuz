@@ -151,7 +151,8 @@ async function showCard($: any) {
 // that card comes back when the step-in's is answered.
 async function openCard($: any, card: any) {
   const prev = ctx.state.card
-  const under = card.kind === 'stepin' && prev && prev.kind !== 'stepin' ? { under: prev } : {}
+  // (review sweep: a step-in over another step-in keeps it — and what it covered — under it)
+  const under = card.kind === 'stepin' && prev ? { under: prev } : {}
   // (review fix 3: while the card is up, it takes "1 yes": it says so when the hand-off card has questions waiting)
   let waits = false
   try { waits = (await readList($, 'questions.json')).some((q: any) => q && (q.status === 'open' || q.status === 'parked')) } catch (err) { waits = false }
@@ -2211,8 +2212,8 @@ async function recordRuling($: any, step: any, reply: any, out: any) {
   // the ruled answer and stays closed, its answers kept; never asked again after "bmuz go". A step-in's card may have
   // gone over it meanwhile: the answer lands on the card under it.)
   const top = reply.card ? ctx.state.card : null
-  const under = top && top.kind === 'stepin' && top.under ? top.under : null
-  const c = under || top
+  const c = E.cardBase(top)
+  const under = c !== top
   const onCard = !!(c && c.kind === 'step' && c.step === reply.step && c.lines[c.i] && c.lines[c.i].id === reply.lines[0] && !c.answers[c.i])
   const { answer, choice } = ruledAnswer(reply, out.reading)
   const shown = E.cardShown(answer)
@@ -2232,7 +2233,7 @@ async function recordRuling($: any, step: any, reply: any, out: any) {
       const closed = c.mode === 'closed'
       const moved = out.answered.length ? E.cardAnswer(c, c.i, answer) : { ...c, mode: 'asking' }
       const done = closed && moved.mode !== 'done' ? { ...moved, mode: 'closed' } : moved
-      const card = under ? (done.mode === 'done' ? (({ under: _u, ...rest }: any) => rest)(top) : { ...top, under: done }) : done
+      const card = under ? E.cardSetBase(top, done.mode === 'done' ? null : done) : done
       ctx.state = { ...ctx.state, card, ...(out.answered.length ? { lastBox: { step: reply.step, line: reply.lines[0], slots: (c.lines[c.i] && c.lines[c.i].slots) || {} } } : {}) }
       if (done.mode === 'done' && !under) endCard()
       notes.length = 0

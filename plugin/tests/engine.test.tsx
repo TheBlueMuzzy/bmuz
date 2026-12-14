@@ -4772,3 +4772,22 @@ test('F247 review minor: closing the research\'s card sends nothing — the rese
   expect(prompts[prompts.length - 1]).not.toMatch(/the creative's answer to the research's "Does it change anything\?"/)
   expect(researchFile(w).notes).toHaveLength(1)
 })
+
+test('F247 review sweep: a step-in\'s card over another step-in\'s card keeps both under it — each comes back in turn, the step\'s card last', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w } = bmuzCardWorld(on)
+  w.files.SCRIPT += ['', '## any.decided.what · box · added', '? What was decided? Tell me in a line and I\'ll write it down.', 'header: Decided', '- Tell me — hint: Type what was decided, in a line', '',
+    '## bug.often · box · added', '? Does it happen every time, or just once?', 'header: How often', 'pick: only', '- Every time', '- Just once', '- Not sure', ''].join(String.fromCharCode(10))
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: ['t.how', 't.where'] } as any)
+  await typeIn($, '1')
+  await $.tool.call({ tool: 'mcp__bmuz__decided', line: 't.where' } as any)
+  await $.tool.call({ tool: 'mcp__bmuz__bug', ask: true } as any)
+  expect(cardOf(w)).toMatchObject({ stepin: 'bug.often', under: { stepin: 'decided', under: { kind: 'step', i: 1 } } })
+  // the step can't finish under two step-ins either
+  expect(refused(await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no' } } as any))).toBe(true)
+  await typeIn($, '1')
+  expect(cardOf(w)).toMatchObject({ stepin: 'decided', under: { kind: 'step', i: 1 } })
+  await typeIn($, 'phones only')
+  expect(cardOf(w)).toMatchObject({ kind: 'step', i: 1, answers: [{ kind: 'pick', labels: ['Keep it'] }, null] })
+})

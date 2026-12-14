@@ -1369,11 +1369,25 @@ export function clearAskedBack(state, boxes) {
 }
 // F247: step_done while the step's card waits for the creative (open, or closed with lines unanswered, or a typed answer
 // still being read): refused. (A wrap-up is the creative's choice, and passes.)
+// (review sweep) Step-ins' cards stack: a bug's "how often" over "already decided" over the step's card. cardBase: the card
+// at the bottom; cardSetBase: the stack with that bottom card replaced (null: taken off).
+export function cardBase(c) {
+  while (c && c.kind === 'stepin' && c.under) c = c.under
+  return c
+}
+export function cardSetBase(c, base) {
+  if (!c || c.kind !== 'stepin' || !c.under) return base
+  const u = cardSetBase(c.under, base)
+  if (u) return { ...c, under: u }
+  const { under: _gone, ...rest } = c
+  return rest
+}
 export function cardHold(state) {
   const top = cardHeld(state)
   // (F247 review fix 7: a step-in's card over the step's card — "already decided", a bug's "how often" — still leaves
   // the step's card waiting under it)
-  const c = top && top.kind === 'stepin' && top.under && top.under.step === state.current ? top.under : top
+  const base = cardBase(top)
+  const c = base !== top && base.step === state.current ? base : top
   if (!c || c.kind !== 'step') return null
   if (!cardLeft(c) && c.mode !== 'reading' && c.mode !== 'review') return null
   const line = c.lines[c.i] || c.lines[0]
@@ -1388,7 +1402,7 @@ export function cardBusy(state, ids = null) {
   const top = cardHeld(state)
   if (top && top.kind === 'stepin' && top.mode !== 'closed') return `BMUZ engine: BMUZ's card ("${top.lines[0].header}") is up: its answer comes first, and no new card goes up until then. End your turn: their answer comes back with what to do.`
   if (!cardHold(state)) return null
-  const c = top.kind === 'stepin' ? top.under : top
+  const c = cardBase(top)
   const same = Array.isArray(ids) && c === top && JSON.stringify(c.lines.map(l => l.id)) === JSON.stringify(ids)
   if (same && !c.answers.some(Boolean) && c.mode !== 'reading' && c.mode !== 'review') return null
   const line = c.lines[c.i] || c.lines[0]
