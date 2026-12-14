@@ -2124,6 +2124,16 @@ export function cardAnswer(card, i, answer) {
   return { ...card, answers, mode: card.lines.length >= CARD_SUMMARY_FROM ? 'review' : 'done', pointed: null }
 }
 
+// F234 + F247: "already decided" settled a card's question (the decided tool wrote it down): that line counts as
+// answered with those words. Returns the card (the same one when the line isn't open on it), or null when nothing is left.
+export function cardSettle(card, lineId, text) {
+  if (!card) return card
+  const k = card.lines.findIndex((l, j) => l.id === lineId && !card.answers[j])
+  if (k < 0) return card
+  const c = cardAnswer(card, k, { kind: 'typed', text: String(text ?? '') })
+  return c.mode === 'done' ? null : c
+}
+
 // One typed message, read against the open card. Returns { card, act }: act.type is
 // pass (not the card's: a /command, "bmuz …", nothing open, empty) · close · skip · point · pick · typed · submit ·
 // change · chat (typed while it is reading an answer or showing the summary: plain chat, the card stays).

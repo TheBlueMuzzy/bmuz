@@ -2705,6 +2705,17 @@ async function decidedTool($: any, e: any) {
   const had = ctx.state.said && ctx.state.said.step === step.id ? ctx.state.said.lines : []
   ctx.state = { ...ctx.state, said: { step: step.id, lines: rest.length ? had.filter((l: string) => l !== target.line) : [...new Set([...had, target.line])] } }
   await journal($, { ev: 'decided', step: step.id, line: target.line, fields: wrote, answer, ...(rest.length ? { open: rest.map((f: any) => f.field) } : {}) })
+  // (F247: the question was on BMUZ's card — settled now, so the card moves on (or goes), and a reply of theirs held
+  // for the ruling on it is no longer waiting)
+  const held = E.cardHeld(ctx.state)
+  if (!rest.length && held && held.kind === 'step' && held.step === step.id) {
+    const settled = E.cardSettle(held, target.line, answer)
+    if (settled !== held) {
+      const reply = ctx.state.reply && Array.isArray(ctx.state.reply.lines) && ctx.state.reply.lines.includes(target.line) ? { reply: null } : {}
+      ctx.state = { ...ctx.state, card: settled, ...reply }
+      await journal($, { ev: 'card.settled', step: step.id, line: target.line })
+    }
+  }
   await journal($, { ev: 'line', step: step.id, line: 'any.decided', kind: 'say', text: r.text })
   if (turnSaid.step !== step.id) turnSaid = { step: step.id, lines: [] }
   turnSaid.lines = [...turnSaid.lines.filter(l => l.id !== 'any.decided'), { id: 'any.decided', text: r.text }]

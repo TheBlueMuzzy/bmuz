@@ -2991,6 +2991,7 @@ test('F234: a decided answer still in the GDD is not asked (its must lifted); an
   expect(why(await $.tool.call({ tool: SAY, line: 'q.first' } as any))).toMatch(/"Which one platform first" is already in the design document .* not even as a Keep/)
   expect(why(await $.tool.call({ tool: SAY, line: 'any.keep', slots: { question: 'Which one platform first?', answer: 'the web' } } as any))).toMatch(/already in the design document/)
   expect(refused(await $.tool.call({ tool: SAY, line: 'any.keep', slots: { question: 'Who else is playing?', answer: 'online' } } as any))).toBe(false)
+  await $.prompt.submit({ text: '1' } as any) // (F247: BMUZ's card asks it; his answer, then the step can finish)
   // both musts are lifted (one there, one confirmed), so step_done goes through
   const r: any = await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { chapters: { 5: '- **First:** the web' } } } as any)
   expect(refused(r)).toBe(false)
@@ -3090,9 +3091,10 @@ test('F234 review fix 1, rule 1: "already decided" at a box that asks two answer
   expect(Object.keys(JSON.parse(w.files['/proj/.planning/research/fields.json']))).toEqual(['platform.first'])
   expect(fev(w).find((j: any) => j.ev === 'decided')).toMatchObject({ fields: ['platform.first'], open: ['players.who'] })
   expect(String(r.result)).toMatch(/still asks who else is playing/)
-  // the box no longer counts as said (the other answer is open), and asking it again is allowed
-  expect(String((await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { chapters: {} } } as any) as any).result)).toMatch(/"q\.first" was never said/)
+  // the box no longer counts as said (the other answer is open; F247: its card still waits), and asking it again is allowed
+  expect(refused(await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { chapters: {} } } as any))).toBe(true)
   expect(refused(await $.tool.call({ tool: SAY, line: 'q.first' } as any))).toBe(false)
+  await $.prompt.submit({ text: '1' } as any) // (F247: BMUZ's card asks it; his answer, then the step can finish)
   expect(refused(await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { chapters: {} } } as any))).toBe(false)
 })
 
@@ -3108,6 +3110,7 @@ test('F234 review fix 2, rules 3 and 4: one answer there, one missing on the sam
   const step_done = async () => $.tool.call({ tool: 'mcp__bmuz__step_done', result: { chapters: {} } } as any)
   expect(String(((await step_done()) as any).result)).toMatch(/"q\.first" was never said/)
   expect(refused(await $.tool.call({ tool: SAY, line: 'q.first' } as any))).toBe(false)
+  await $.prompt.submit({ text: '1' } as any) // (F247: BMUZ's card asks it; his answer, then the step can finish)
   expect(refused(await step_done())).toBe(false)
 })
 
@@ -3119,11 +3122,13 @@ test('F234 review fix 3, rule 5: an unsure answer is not lifted — step_done is
   await $.prompt.submit({ text: 'bmuz go' } as any)
   await turn($, 't0')
   await $.tool.call({ tool: SAY, line: 'q.first' } as any)
+  await $.prompt.submit({ text: '1' } as any) // (F247: BMUZ's card asks it; his answer, then the step can finish)
   const no: any = await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { chapters: {} } } as any)
   expect(String(no.result)).toMatch(/"q\.who" was never said \("q\.who": the document already has an answer, so confirm it with "any\.keep"/)
   expect(refused(await $.tool.call({ tool: SAY, line: 'any.keep', slots: { question: 'Who else is playing?', answer: 'online' } } as any))).toBe(false)
   // "already decided" at the Keep settles that answer
   expect(fstate(w).lastAsk).toEqual({ step: 'a', lines: ['q.who'] })
+  await $.prompt.submit({ text: '1' } as any) // (F247: BMUZ's card asks it; his answer, then the step can finish)
   expect(refused(await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { chapters: {} } } as any))).toBe(false)
   expect(fstate(w).asked.a.said).toEqual(['q.first', 'any.keep', 'q.who'])
 })
@@ -3145,6 +3150,7 @@ test('F234 review fix 4, rule 3: a talk step that ran off its path for a needed 
   expect(fstate(w).current).toBe('a')
   expect(fstate(w).asked.a.only).toEqual(['platform.first'])
   expect(refused(await $.tool.call({ tool: SAY, line: 'q.first' } as any))).toBe(false)
+  await $.prompt.submit({ text: '1' } as any) // (F247: BMUZ's card asks it; his answer, then the step can finish)
   expect(refused(await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { chapters: { 5: '- **First:** the web' } } } as any))).toBe(false)
   await turn($, 't1')
   expect(w.runs.some((x: string[]) => /end[.]mjs$/.test(String(x[1])))).toBe(true)
