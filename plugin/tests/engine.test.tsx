@@ -259,11 +259,12 @@ const CARD_LINES = [
   '- Keep it', '- Change something — hint: Type what to change, then Enter', '',
   '## t.where · box', '? Where do people play it?', 'header: Where', '- Phone', '- Computer', '- Somewhere else — hint: Type where', '',
   '## t.lock · box', '? Lock the concept?', 'header: Lock', 'pick: only', '- Not yet', '- Lock it', '',
+  '## t.need · box', '? Is {idea} a must for the first release?', 'header: {idea}', 'pick: only', '- Must', '- Later', '',
 ].join(String.fromCharCode(10))
 function bmuzCardWorld(on: any) {
   const s = sayWorld(on)
   const p = JSON.parse(s.w.files.PIPELINE)
-  p.steps[0].lines = [...p.steps[0].lines, 't.how', 't.where', 't.lock']
+  p.steps[0].lines = [...p.steps[0].lines, 't.how', 't.where', 't.lock', 't.need']
   s.w.files.PIPELINE = JSON.stringify(p)
   s.w.files.SCRIPT = SCRIPT + CARD_LINES
   return s
@@ -392,6 +393,41 @@ test('F247: a pick-only card takes no typed words: they are chat, and the card s
   expect(cardOf(w).mode).toBe('asking')
   expect(events(w).some((j: any) => j.ev === 'answer')).toBe(false)
   expect(prompts[prompts.length - 1]).toMatch(/^what happens if I lock it\?/)
+})
+
+test('F247 (main\'s call 3): one box line with a list of slot sets is one card, a line for each set', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w, prompts } = bmuzCardWorld(on)
+  await start($, true)
+  const r: any = await $.tool.call({ tool: SAY, line: 't.need', slots: [{ idea: 'Online play' }, { idea: 'Tutorial' }] } as any)
+  expect(refused(r)).toBe(false)
+  expect(said(r).card).toEqual(['Online play', 'Tutorial'])
+  expect(cardOf(w).lines.map((l: any) => [l.question, l.slots.idea])).toEqual([['Is Online play a must for the first release?', 'Online play'], ['Is Tutorial a must for the first release?', 'Tutorial']])
+  await typeIn($, '1')
+  await typeIn($, '2')
+  await typeIn($, 'submit')
+  expect(prompts[prompts.length - 1]).toMatch(/^My answers:\n• Online play: Must\n• Tutorial: Later/)
+  expect(refused(await $.tool.call({ tool: SAY, line: ['t.need', 't.how'], slots: [{ idea: 'a' }] } as any))).toBe(true)
+})
+
+test('F247 (main\'s call 1): a question the script doesn\'t have is BMUZ\'s card too — his words wait for the ruling, then are stored with its line', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w, prompts } = shown(on) // (its step "ask" has no script lines)
+  await start($, true)
+  const r: any = await $.tool.call({ tool: SAY, ask: [{ question: 'What is your game called?', header: 'Name', hint: 'Type the name' }] } as any)
+  expect(refused(r)).toBe(false)
+  expect(said(r).card).toEqual(['Name'])
+  expect(cardOf(w).lines[0]).toMatchObject({ id: 'ask.1', question: 'What is your game called?', choices: [{ n: '1', hint: 'Type the name' }] })
+  await typeIn($, 'Moon Goat')
+  expect(prompts[prompts.length - 1]).toMatch(/^Moon Goat/)
+  expect(refused(await $.tool.call({ tool: SAY, ruling: 'answer' } as any))).toBe(false)
+  expect(events(w).find((j: any) => j.ev === 'answer')).toMatchObject({ step: 'ask', line: 'ask.1', text: 'Moon Goat', ruling: 'answer' })
+  expect(cardOf(w) ?? null).toBe(null)
+  expect(why(await $.tool.call({ tool: SAY, line: 'define.pitch' } as any))).toMatch(/has no script lines to say/)
+  expect(why(await $.tool.call({ tool: SAY, ask: [{ question: 'Q?', header: 'Q' }] } as any))).toMatch(/"hint" is what the chat box asks for/)
+  // a question in plain text at the turn's end is sent back to the card
+  await $.turn.complete({ answer: 'And who plays it?', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  expect(prompts[prompts.length - 1]).toMatch(/Ask it with BMUZ's card instead/)
 })
 
 test('F232: a free line comes back word for word and opens "the next message is the answer"; said as written, the turn ends open with no nudge', async ($, on) => {

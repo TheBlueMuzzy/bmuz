@@ -959,8 +959,8 @@ async function registerAll($: any) {
   })
   await $.tool.register({
     name: 'say',
-    description: 'BMUZ engine: say one of the current step\'s script lines (or several at once), word for word. Give its id ("line") and the game-specific parts ("slots"). Returns the exact words ("say") or the question box to ask ("box"), and what to do next ("then"). "wait": true = say nothing more and end your turn; the creative\'s next message is the answer. "ruling" (F245): how you read the creative\'s reply in their own words, before anything is stored — "answer", "correction" or "asked back" (or {"<line>": ruling} per line). "reword": after "asked back", the same box\'s question in your own words (with its one "line" and "slots").',
-    inputSchema: { type: 'object', properties: { line: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, slots: { type: 'object' }, wait: { type: 'boolean' }, ruling: { anyOf: [{ type: 'string', enum: ['answer', 'correction', 'asked back'] }, { type: 'object' }] }, reword: { type: 'string' } } },
+    description: 'BMUZ engine: say one of the current step\'s script lines (or several at once), word for word. Give its id ("line") and the game-specific parts ("slots"; a list of slot sets with one box line = one card asking it for each). Returns the exact words ("say") or that BMUZ\'s card is up ("card"), and what to do next ("then"). "ask" (F247): a question the script doesn\'t have, as BMUZ\'s card — [{"question", "header", "hint"}], 1 to 3. "ruling" (F245): how you read the creative\'s reply in their own words, before anything is stored — "answer", "correction" or "asked back" (or {"<line>": ruling} per line).',
+    inputSchema: { type: 'object', properties: { line: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, slots: { anyOf: [{ type: 'object' }, { type: 'array', items: { type: 'object' } }] }, ask: { type: 'array', items: { type: 'object', properties: { question: { type: 'string' }, header: { type: 'string' }, hint: { type: 'string' } } } }, ruling: { anyOf: [{ type: 'string', enum: ['answer', 'correction', 'asked back'] }, { type: 'object' }] } } },
     isDeferred: false,
   })
   await $.tool.register({
@@ -2181,9 +2181,10 @@ async function recordRuling($: any, step: any, reply: any, out: any) {
 // BMUZ's own card up (F247, state.card); every line said is checked word for word at the turn's end.
 async function sayTool($: any, e: any) {
   const step = E.stepById(ctx.pipeline, ctx.state.current)
-  if (!step || step.kind !== 'talk' || ctx.state.status !== 'working' || !step.lines) {
-    return { deny: 'BMUZ engine: no talk step with script lines is open, so there is nothing to say. End your turn.' }
+  if (!step || step.kind !== 'talk' || ctx.state.status !== 'working') {
+    return { deny: 'BMUZ engine: no talk step is open, so there is nothing to say. End your turn.' }
   }
+  if (!step.lines && e.line !== undefined) return { deny: `BMUZ engine: step "${step.id}" has no script lines to say. To ask the creative something: {"ask": [{"question", "header", "hint"}]} (BMUZ's card).` }
   const deny = async (why: string) => {
     await journal($, { ev: 'deviation', step: step.id, tool: E.SAY_TOOL, agentId: null, why })
     return { deny: why }
@@ -2194,7 +2195,23 @@ async function sayTool($: any, e: any) {
     const out = E.applyRuling({ ...ctx.state, reply }, e.ruling)
     if (out.why) return deny(out.why)
     const ruled = await recordRuling($, step, reply, out)
-    if (e.line === undefined && e.wait !== true) return { result: JSON.stringify(ruled) }
+    if (e.line === undefined && e.ask === undefined && e.wait !== true) return { result: JSON.stringify(ruled) }
+  }
+  // F247 (main's call 1): Claude's own question (the script has none for it) is BMUZ's card too: 1–3 typing-only lines
+  if (e.ask !== undefined) {
+    if (e.line !== undefined) return deny('BMUZ engine: "ask" and "line" go in separate calls (a script line is said with "line"; "ask" is only for a question the script doesn\'t have).')
+    if (step.opening && ctx.state.opened !== step.id) return deny(`BMUZ engine: this step opens with ${JSON.stringify(step.opening.length === 1 ? step.opening[0] : step.opening)}: say that first.`)
+    const up = E.cardOpen(ctx.state)
+    if (up && up.kind === 'step' && E.cardLeft(up) > 0) return deny(`BMUZ engine: BMUZ's card ("${up.lines[up.i].header}") is still up: its answer comes first. End your turn.`)
+    const got = E.adHocLines(e.ask)
+    if (got.why) return deny(`BMUZ engine: ${got.why}.`)
+    for (const r of got.lines) await journal($, { ev: 'line', step: step.id, line: r.id, kind: 'box', box: r.box, adHoc: true })
+    if (ctx.auto) {
+      await save($)
+      return { result: JSON.stringify({ boxes: got.lines.map((r: any) => r.box), then: E.sayNext({ kind: 'box' }, true) }) }
+    }
+    await openCard($, E.cardFrom(got.lines, { step: step.id, kind: 'step', why: step.description || '' }))
+    return { result: JSON.stringify({ card: got.lines.map((r: any) => r.box.header), then: E.CARD_THEN }) }
   }
   if (e.wait === true || e.reword !== undefined) {
     return deny(`BMUZ engine: BMUZ asks with its own card now (F247): a choice is never a step, so nothing waits on one, and the card is never reworded. ${e.wait === true ? 'Their answer is already in: carry on with it.' : 'When the creative asked back, answer them in your own words in the chat; the card keeps its question.'}`)
@@ -2272,7 +2289,11 @@ async function sayTool($: any, e: any) {
   const withFile = await fileSlots($, step, ids, slots)
   if (typeof withFile === 'string') return deny(withFile)
   const withPage = await pageSlots($, step, ids, withFile)
-  const rendered = ids.map(id => E.renderLine(ctx.script, id, withPage))
+  const sets = Array.isArray(e.slots) ? e.slots : null
+  if (sets && (ids.length !== 1 || !ctx.script.lines[ids[0]] || ctx.script.lines[ids[0]].kind !== 'box' || !sets.length || sets.length > E.CARD_SET_MAX)) {
+    return deny(`BMUZ engine: a list of slot sets goes with one box line (1 to ${E.CARD_SET_MAX} sets): one card asks it for each.`)
+  }
+  const rendered = sets ? sets.map((set: any) => ({ ...E.renderLine(ctx.script, ids[0], set && typeof set === 'object' ? set : {}), set })) : ids.map(id => E.renderLine(ctx.script, id, withPage))
   const bad = rendered.find((r: any) => r.error)
   if (bad) return deny(`BMUZ engine: ${bad.error}.`)
   const boxes = rendered.filter((r: any) => r.kind === 'box')

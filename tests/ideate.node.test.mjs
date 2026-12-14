@@ -136,12 +136,10 @@ test('task 3: a plain-text question is found; the nudge names it, twice at most;
   assert.equal(E.plainQuestion('Here is the game so far.\n\nWhat do 2-10 do?'), 'What do 2-10 do?')
   assert.equal(E.plainQuestion('1. **How does a match end?**'), 'How does a match end?**')
   assert.equal(E.plainQuestion('All saved. Nothing to ask.'), null)
-  // (F247: a step with script lines asks with its card; a step without asks in one plain line, and that is no nudge)
-  const scripted = { id: 'gaps', lines: ['x'] }
-  assert.match(E.nudgeFor(scripted, 'Tell me the concept in your own words?', 0), /asked "Tell me the concept in your own words\?" in plain text[^\n]*BMUZ's card asks it/)
-  assert.equal(E.nudgeFor(step, 'Tell me the concept in your own words?', 0), null)
+  // (F247: every question is BMUZ's card — a script line, or Claude's own with {"ask": […]}: a plain-text one is nudged)
+  assert.match(E.nudgeFor(step, 'Tell me the concept in your own words?', 0), /asked "Tell me the concept in your own words\?" in plain text[^\n]*Ask it with BMUZ's card instead[^\n]*\{"ask"/)
   assert.match(E.nudgeFor(step, 'Thanks, noted.', 1), /ended without a question or step_done/)
-  assert.equal(E.nudgeFor(scripted, 'What now?', E.MAX_NUDGES), null)
+  assert.equal(E.nudgeFor(step, 'What now?', E.MAX_NUDGES), null)
   const rows = [
     { role: 'user', text: 'BMUZ step "gaps"', toolUses: [] },
     { role: 'assistant', text: 'Let me read it.', toolUses: [{ tool: 'Read' }] },
@@ -150,8 +148,18 @@ test('task 3: a plain-text question is found; the nudge names it, twice at most;
   ]
   assert.equal(E.turnText(rows), 'Let me read it.\nResearch questions:\n1. a\n2. b\n3. c\n4. d')
   // every live talk step is told; an auto run gets its own never-ask rule instead
-  assert.match(E.talkPrompt({ id: 'x', results: [] }, 'craft', '', false), /ask it in ONE short plain line/)
-  assert.ok(!/ask it in ONE short plain line/.test(E.talkPrompt({ id: 'x', results: [] }, 'craft', '', true)))
+  assert.match(E.talkPrompt({ id: 'x', results: [] }, 'craft', '', false), /every question to the creative is BMUZ's own card/)
+  assert.ok(!/every question to the creative is BMUZ's own card/.test(E.talkPrompt({ id: 'x', results: [] }, 'craft', '', true)))
+  // (main's call 1) Claude's own questions: 1–3 typing-only card lines, each with a header and a hint
+  const ok = E.adHocLines([{ question: 'What is it called?', header: 'Name', hint: 'Type the name' }, { question: 'Who plays?', header: 'Players', hint: 'Type who' }])
+  assert.deepEqual(ok.lines.map(l => [l.id, l.box.question, l.box.options[0].hint]), [['ask.1', 'What is it called?', 'Type the name'], ['ask.2', 'Who plays?', 'Type who']])
+  const card = E.cardFrom(ok.lines, { step: 'x' })
+  assert.equal(card.pointed, 0)
+  assert.equal(E.cardInput(card, 'Moon Goat').act.type, 'typed')
+  assert.match(E.adHocLines([]).why, /give 1 to 3 questions/)
+  assert.match(E.adHocLines([{ question: 'Q?', header: 'x'.repeat(25), hint: 'Type' }]).why, /"header" is the card's name: 1 to 24/)
+  assert.match(E.adHocLines([{ question: 'Q?', header: 'Q' }]).why, /"hint" is what the chat box asks for/)
+  assert.match(E.adHocLines([1, 2, 3, 4].map(() => ({ question: 'Q?', header: 'Q', hint: 'T' }))).why, /give 1 to 3/)
 })
 
 
@@ -183,11 +191,12 @@ test('F232 (was live look round 5, ask_paste): the ask for links is the script\'
   assert.equal(E.isStalled(P, working, 10_000_000, 1000), false)
   assert.equal(E.isStalled(P, { ...working, ask: null }, 10_000_000, 1000), true)
   assert.equal(E.finish({ ...working, finished: [], retries: {}, results: {} }, P.steps[0], { links: [] }).ask, null)
-  // the say tool: allowed only in a talk step with script lines
-  const S = { id: 't', steps: [{ id: 'material', kind: 'talk', tools: ['AskUserQuestion'], lines: [E.LINKS_LINE] }] }
+  // the say tool: any talk step's (F247: one without script lines asks with {"ask": […]}; the motor refuses its "line")
+  const S = { id: 't', steps: [{ id: 'material', kind: 'talk', tools: ['Read'], lines: [E.LINKS_LINE] }] }
   const st = { ...E.freshState('t'), status: 'working', current: 'material', startedAt: 1 }
   assert.equal(E.judgeTool(S, st, { tool: E.SAY_TOOL }, { auto: false }).allow, true)
-  assert.equal(E.judgeTool({ id: 't', steps: [{ id: 'material', kind: 'talk', tools: ['Read'] }] }, st, { tool: E.SAY_TOOL }).allow, false)
+  assert.equal(E.judgeTool({ id: 't', steps: [{ id: 'material', kind: 'talk', tools: ['Read'] }] }, st, { tool: E.SAY_TOOL }).allow, true)
+  assert.equal(E.judgeTool({ id: 't', steps: [{ id: 'material', kind: 'script', run: ['x'] }] }, st, { tool: E.SAY_TOOL }).allow, false)
 })
 
 test('live look round 5: one paste, many links — Drive, GitHub repo/tree/blob, Windows paths, quoted paths with spaces, file:///', () => {

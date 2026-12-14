@@ -1128,7 +1128,7 @@ export function fillDeep(v, vars) {
 // F247: what Claude is told when it reaches for Claude Code's own question box in a BMUZ project.
 export const ASK_REFUSAL = `BMUZ engine: BMUZ asks with its own card, never AskUserQuestion. To ask the creative something, say the script's line (${'mcp__bmuz__say'} {"line": "<id>"}); a question the script doesn't have goes in one short plain line, and their reply comes in the chat.`
 // Every live talk step is told this, whatever its craft note says.
-export const ASK_RULE = 'Asking (F247): BMUZ asks with its own card, and Claude Code\'s question box (AskUserQuestion) is refused in a BMUZ project. A question this step needs: ask it in ONE short plain line, the last thing in your reply, and end your turn; their next chat message is the answer. Links, notes or any long text: ask in one short line and end your turn; every link or path in their reply is material, one item each; "never mind" means none. Anything that asks them to put files in this folder gives the folder\'s full path, so they can find it. Judge every reply before you use it (F245): an answer, a correction, or asked back — a question back, "I don\'t understand", "what am I answering?". Asked back is no answer: store nothing from it, rethink what you asked, answer them in your own words showing the thing it is about, and ask again in new words; never the same question restated.'
+export const ASK_RULE = `Asking (F247): every question to the creative is BMUZ's own card, above the chat box; Claude Code's question box (AskUserQuestion) is refused in a BMUZ project, and a question in plain text gets missed. To ask, call mcp__bmuz__say with {"ask": [{"question": "…", "header": "a few words", "hint": "what to type, e.g. Type the game's name"}]} — 1 to 3 questions, one card — write nothing of them, and end your turn; their answer comes back with what to do. Links, notes or any long text: the hint says so ("Paste links (Alt+V)…"); every link or path in their reply is material, one item each; "never mind" means none. Anything that asks them to put files in this folder gives the folder's full path, so they can find it. Judge every reply before you use it (F245), then call mcp__bmuz__say with {"ruling": "answer" | "correction" | "asked back"}: asked back — a question back, "I don't understand", "what am I answering?" — answers nothing: store nothing from it, answer them in your own words showing the thing it is about, and end your turn (the card stays up on that question; never restate it).`
 export const MAX_NUDGES = 2
 
 // The question a message asks in plain text (one of its last lines ending in "?"), or null.
@@ -1145,11 +1145,9 @@ export function nudgeFor(step, answer, n = 0) {
   if (n >= MAX_NUDGES) return null
   const q = plainQuestion(answer)
   const head = `BMUZ engine — this message comes from the BMUZ engine, not the creative (step "${step.id}").`
-  // (F247: a step with no script lines asks in one plain line — that is its way to ask; a step with script lines asks
-  // with its card, so a plain-text question there is missed)
-  if (q && !step.lines) return null
+  // (F247: every question is BMUZ's card — the script's line, or one of Claude's own with {"ask": […]})
   return q
-    ? `${head} The last message asked "${q}" in plain text, where the creative can miss it and the run waits. Ask it with the step's script line instead (${SAY_TOOL}): BMUZ's card asks it above the chat box.`
+    ? `${head} The last message asked "${q}" in plain text, where the creative can miss it and the run waits. Ask it with BMUZ's card instead: the step's script line if it has one, else ${SAY_TOOL} {"ask": [{"question", "header", "hint"}]}; write nothing of it, and end your turn.`
     : `${head} The turn ended without a question or step_done, so the run would wait. Carry on with the step: say its next line (${SAY_TOOL}; a question goes up in BMUZ's card), or call ${ENGINE_TOOL} if it's finished.`
 }
 
@@ -1468,8 +1466,9 @@ export function judgeTool(p, state, call, opts = {}) {
   if (call.tool === 'Workflow' && step.kind === 'flow') {
     return { allow: true, rewriteWorkflow: true }
   }
-  // F232: every talk step with script lines may say them (the motor checks which).
-  if (call.tool === SAY_TOOL) return step.kind === 'talk' && step.lines ? { allow: true } : { allow: false, why: `BMUZ engine: step ${step.id} has no script lines to say` }
+  // F232: every talk step with script lines may say them (the motor checks which); F247: every talk step may ask with
+  // BMUZ's card ({"ask": […]}) and rule a reply, so the say tool is any talk step's (the motor refuses a line without a script)
+  if (call.tool === SAY_TOOL) return step.kind === 'talk' ? { allow: true } : { allow: false, why: `BMUZ engine: step ${step.id} is a ${step.kind} step: nothing to say` }
   if ((step.tools || []).includes(call.tool)) return { allow: true }
   return { allow: false, why: `BMUZ engine: step ${step.id} (${step.kind}) may use only ${(step.tools || []).join(', ') || 'no tools'}; ${call.tool} is out of order` }
 }
@@ -2049,11 +2048,38 @@ export function cardFrom(rendered, opts = {}) {
       many: !!r.box.multiSelect,
       pickOnly: !!r.box.pickOnly,
       why: r.box.why || opts.why || '',
-      slots: opts.slots || {},
+      slots: r.set ? shortSlots(r.set) : opts.slots || {},
     }
   })
   if (!lines.length) return null
   return { step: opts.step ?? null, kind: opts.kind || 'step', ...(opts.stepin ? { stepin: opts.stepin } : {}), lines, i: 0, answers: lines.map(() => null), mode: 'asking', pointed: firstTyping(lines[0]) }
+}
+// F247 (main's call 1, Muzzy 2026-12-14: "using the card the whole time is more powerful and guided"): a question the
+// script doesn't have (a craft note's own — discover, name) is a card too. Claude gives 1–3 of them with mcp__bmuz__say
+// {"ask": [{"question", "header", "hint"}]}; each is a typing-only card line (one choice: what the chat box asks for), and
+// the answer goes through the same F245 ruling. Returns { lines: renderLine-like box results } or { why }.
+export const ADHOC_MAX = 3
+// (main's call 3: one box line asked for each of a list of slot sets — scope ideas — is one card, up to 12 lines)
+export const CARD_SET_MAX = 12
+export const ADHOC_QUESTION_MAX = 300
+export function adHocLines(ask) {
+  const list = Array.isArray(ask) ? ask : ask && typeof ask === 'object' ? [ask] : []
+  const shape = '{"ask": [{"question": "…", "header": "a few words", "hint": "what to type, e.g. Type the game\'s name"}]}'
+  if (!list.length || list.length > ADHOC_MAX) return { why: `give 1 to ${ADHOC_MAX} questions: ${shape}` }
+  const lines = []
+  for (const [k, q] of list.entries()) {
+    const question = String((q && q.question) ?? '').trim()
+    const header = String((q && q.header) ?? '').trim()
+    const hint = String((q && q.hint) ?? '').trim()
+    const n = list.length > 1 ? `question ${k + 1}: ` : ''
+    if (!question) return { why: `${n}"question" is empty: ${shape}` }
+    if (question.length > ADHOC_QUESTION_MAX) return { why: `${n}the question is ${question.length} characters; a card's question is ${ADHOC_QUESTION_MAX} at most (say the long part first, in your reply)` }
+    if (!header || header.length > CARD_HEADER_MAX) return { why: `${n}"header" is the card's name: 1 to ${CARD_HEADER_MAX} characters ("${header}")` }
+    if (!hint || hint.length > CARD_HINT_MAX) return { why: `${n}"hint" is what the chat box asks for: 1 to ${CARD_HINT_MAX} characters, starting with what to do ("Type …", "Paste …")` }
+    const box = { question, header, multiSelect: false, options: [{ label: 'Type your answer', description: '', hint }] }
+    lines.push({ id: `ask.${k + 1}`, kind: 'box', ask: question, box, adHoc: true })
+  }
+  return { lines }
 }
 export const isLongShow = show => String(show).length > CARD_SHOW_MAX.chars || String(show).split('\n').length > CARD_SHOW_MAX.lines
 const firstTyping = line => { const k = (line && line.choices || []).findIndex(c => c.hint !== undefined); return k < 0 ? null : k }
