@@ -1,9 +1,9 @@
 Craft note (define, step "clashes" — the script's 2.6 Clash Check, after the reviewers. Checks: pasted-on theme (Juul) · decisions with real trade-offs (Meier) · anything there only because it's cool (Thornton)). It's their game: make the case once, they decide.
 
 Read .planning/research/define-clash.md. Each line under "## Clashes" is "number :: A :: B :: why".
-1. For each clash, one at a time: mcp__bmuz__say {"line": ["define.clash.one", "define.clash.what"], "slots": {"n": "1", "a": "<A>", "b": "<B>", "why": "<why>"}} and ask the box.
+1. For each clash, one at a time: mcp__bmuz__say {"line": ["define.clash.one", "define.clash.what"], "slots": {"n": "1", "a": "<A>", "b": "<B>", "why": "<why>"}} (the card asks it).
    - "Keep both": it becomes a risk to test (chapter 7).
-   - "Change one": {"wait": true}; their next message says which and how; make the change in that chapter (read it from .planning/GDD.md and hand back the whole chapter, changed).
+   - "Change one": the words they typed with it say which and how; make the change in that chapter (read it from .planning/GDD.md and hand back the whole chapter, changed).
    - "Park one for later": it goes to Ideas for Later (and out of its chapter).
 2. No clashes ("- none"): say "define.clash.none" with "holds" = the line under "## Holds together" (a full sentence ending in "."), then finish.
 

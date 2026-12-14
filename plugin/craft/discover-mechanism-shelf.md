@@ -6,7 +6,7 @@ Read the mechanisms report: .planning/research/discover-<slug>-mechanisms.md (th
 Show it compactly: per verb, one line per candidate ("keep a resource from running down → push your luck → Can't Stop → reading risk"), at most 4 per verb.
 Never present BoardGameGeek's mechanics list as a resource, catalogue or authority (not all its entries are mechanics, some are duplicates, the granularity is uneven, it is wargame-heavy). Name mechanisms in designers' words; BGG game pages are only prior art.
 
-Ask the way the earlier steps did (AskUserQuestion, 1–3 per call, short options, their own answer always open; their words verbatim: {"text": "...", "his": true} typed, {"text": "...", "picked": true} chosen, plain text = yours):
+Ask the way the earlier steps did (in the chat, 1–3 numbered questions per message, each with short example answers; they type their own; their words verbatim: {"text": "...", "his": true} typed, {"text": "...", "picked": true} chosen, plain text = yours):
 28. Which of these mechanisms feel like your verb, and which feel pasted on?
 29. Is there a genre whose verbs already cover part of this, so only the new part needs inventing?
 

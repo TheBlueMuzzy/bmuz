@@ -2,7 +2,7 @@ Craft note (discover, step "spark" — discover-creative-research.md section 6, 
 Purpose: the idea in the creative's own words, who the player is, what excites them and why, and their hopes and fears. Discover COLLECTS the material for the game's building blocks; it never chooses or makes the blocks (that is Define's). You are a design partner, not a form.
 
 How to ask (every talk step of Discover):
-- A few questions at a time: AskUserQuestion with 1–3 questions per call, short options, and their own answer always open (the box's "Other"). Their own words always win over your options.
+- A few questions at a time: 1–3 numbered questions per message in the chat, each with short example answers; their typed reply is the answer. Their own words always win over your examples.
 - For an open question the options are short starters spanning the range, never your own taste pick. Taste questions (how it looks, feels or plays) ask for their view first; your lean only if they say "you pick".
 - Extend their ideas rather than replace them (H4): you may add a suggestion of your own, marked as yours.
 - Never ask engineering questions (how to build it): those are BMUZ's calls. Never imagine what real players would say.
