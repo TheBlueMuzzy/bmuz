@@ -309,6 +309,147 @@ const nudges = (prompts: string[]) => prompts.filter(p => /^BMUZ engine — this
 const events = (w: any) => w.files['/proj/.bmuz/journal.jsonl'].split('\n').filter(Boolean).map((l: string) => JSON.parse(l))
 const said = (r: any) => JSON.parse(String(r.result))
 
+// ---- F247: BMUZ's own card (docs/card-format.md) ----
+const CARD_LINES = [
+  '', '## t.how · box', '? How\'s that?', 'header: The pitch', 'why: the pitch is what anyone hears first',
+  '- Keep it', '- Change something — hint: Type what to change, then Enter', '',
+  '## t.where · box', '? Where do people play it?', 'header: Where', '- Phone', '- Computer', '- Somewhere else — hint: Type where', '',
+  '## t.lock · box', '? Lock the concept?', 'header: Lock', 'pick: only', '- Not yet', '- Lock it', '',
+].join(String.fromCharCode(10))
+function bmuzCardWorld(on: any) {
+  const s = sayWorld(on)
+  const p = JSON.parse(s.w.files.PIPELINE)
+  p.steps[0].lines = [...p.steps[0].lines, 't.how', 't.where', 't.lock']
+  s.w.files.PIPELINE = JSON.stringify(p)
+  s.w.files.SCRIPT = SCRIPT + CARD_LINES
+  return s
+}
+const cardOf = (w: any) => JSON.parse(w.files['/proj/.bmuz/state.json']).card
+const typeIn = ($: any, text: string) => $.prompt.submit({ text } as any) as Promise<any>
+
+test('F247: a box line puts BMUZ\'s card up above the chat box — Claude gets no box to ask, AskUserQuestion is refused', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w } = bmuzCardWorld(on)
+  await start($, true)
+  const r: any = await $.tool.call({ tool: SAY, line: 't.how' } as any)
+  expect(refused(r)).toBe(false)
+  expect(said(r).box).toBeUndefined()
+  expect(said(r).card).toEqual(['The pitch'])
+  expect(said(r).then).toBe(E.CARD_THEN)
+  const c = cardOf(w)
+  expect(c).toMatchObject({ step: 'ask', kind: 'step', mode: 'asking', i: 0, pointed: 1 })
+  expect(c.lines[0]).toMatchObject({ id: 't.how', header: 'The pitch', question: "How's that?", why: 'the pitch is what anyone hears first' })
+  expect(c.lines[0].choices.map((x: any) => x.label)).toEqual(['Keep it', 'Change something'])
+  const ui = await $.ui.mount({ plugin: 'bmuz', surface: 'terminal', ...BAND } as any)
+  expect(await ui.find({ type: 'Text', text: "How's that?" })).toBeDefined()
+  expect(await ui.find({ type: 'Button', label: 'Keep it' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', label: "What's this for?" })).toBeDefined()
+  await ui.unmount()
+  const ask: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as any)
+  expect(refused(ask)).toBe(true)
+  expect(why(ask)).toMatch(/BMUZ asks with its own card, never AskUserQuestion/)
+})
+
+test('F247: a picked number is his answer at Enter — stored at once ("q"="label" + more), his message becomes the receipt with the note', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w, prompts } = bmuzCardWorld(on)
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 't.how' } as any)
+  const out = await typeIn($, '1 but shorter')
+  expect(out?.drop).toBeUndefined()
+  const last = prompts[prompts.length - 1]
+  expect(last.startsWith(`Keep it${E.CARD_JOIN}but shorter`)).toBe(true)
+  expect(last).toMatch(/BMUZ engine/)
+  expect(events(w).find((j: any) => j.ev === 'answer')).toMatchObject({ step: 'ask', lines: ['t.how'], via: 'card', ruling: 'option', text: '"How\'s that?"="Keep it"', more: 'but shorter' })
+  expect(cardOf(w) ?? null).toBe(null)
+})
+
+test('F247: his own words are held for Claude\'s ruling — step_done waits; asked back keeps the card on that question; an answer stores it', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w, prompts } = bmuzCardWorld(on)
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 't.how' } as any)
+  const p0 = prompts.length
+  const out = await typeIn($, 'what is a pitch?')
+  expect(out?.drop).toBeUndefined()
+  expect(prompts.length).toBe(p0 + 1)
+  expect(prompts[prompts.length - 1]).toMatch(/^what is a pitch\?/)
+  expect(prompts[prompts.length - 1]).toMatch(/"ruling"/)
+  expect(cardOf(w).mode).toBe('reading')
+  const done: any = await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no' } } as any)
+  expect(refused(done)).toBe(true)
+  const back: any = await $.tool.call({ tool: SAY, ruling: 'asked back' } as any)
+  expect(refused(back)).toBe(false)
+  expect(cardOf(w).mode).toBe('asking')
+  expect(events(w).some((j: any) => j.ev === 'answer')).toBe(false)
+  await typeIn($, 'make it about the weather')
+  const ok: any = await $.tool.call({ tool: SAY, ruling: 'answer' } as any)
+  expect(refused(ok)).toBe(false)
+  expect(events(w).find((j: any) => j.ev === 'answer')).toMatchObject({ step: 'ask', line: 't.how', via: 'card', text: 'make it about the weather', ruling: 'answer' })
+  expect(cardOf(w) ?? null).toBe(null)
+})
+
+test('F247: a way to answer by typing — its number points the hint (nothing sent); the chat box\'s hint says what to type', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w } = bmuzCardWorld(on)
+  // (Claude Code's own Placeholder, under the mod: what text it is handed)
+  let placeholder = ''
+  on('ui.render', { component: 'Placeholder' }, (_: any, e: any, next: any) => { placeholder = String(e.props?.text); return next(e) })
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 't.where' } as any)
+  expect(cardOf(w).pointed).toBe(2)
+  const out = await typeIn($, '3')
+  expect(out?.drop).toBe('Type where')
+  const ui = await $.ui.mount({ plugin: 'bmuz', surface: 'terminal', component: 'Placeholder', props: { text: 'Try "fix lint errors"', file: null } } as any)
+  expect(placeholder).toBe('Type where')
+  await ui.unmount()
+  expect(E.cardPlaceholder(cardOf(w))).toMatch(/Type where/)
+})
+
+test('F247: several box lines are one card — answers saved one by one, a summary, "submit" sends the receipt; the step waits until then', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w, prompts } = bmuzCardWorld(on)
+  await start($, true)
+  const r: any = await $.tool.call({ tool: SAY, line: ['t.how', 't.where'] } as any)
+  expect(said(r).card).toEqual(['The pitch', 'Where'])
+  expect((await typeIn($, '1'))?.drop).toMatch(/^Saved: Keep it/)
+  expect(cardOf(w).i).toBe(1)
+  expect((await typeIn($, '1'))?.drop).toMatch(/Check your answers/)
+  expect(cardOf(w).mode).toBe('review')
+  const done: any = await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no' } } as any)
+  expect(refused(done)).toBe(true)
+  await typeIn($, 'submit')
+  expect(prompts[prompts.length - 1]).toMatch(/^My answers:\n• The pitch: Keep it\n• Where: Phone/)
+  expect(events(w).filter((j: any) => j.ev === 'answer').length).toBe(2)
+  expect(cardOf(w) ?? null).toBe(null)
+})
+
+test('F247: "close" puts the card away (nothing sent, answers kept); chat passes with a note; "bmuz go" brings it back; "0" skips', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w, prompts } = bmuzCardWorld(on)
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 't.how' } as any)
+  expect((await typeIn($, 'close'))?.drop).toMatch(/Card closed/)
+  expect(cardOf(w).mode).toBe('closed')
+  await typeIn($, 'how long will this take?')
+  expect(prompts[prompts.length - 1]).toMatch(/is closed: the creative closed it/)
+  await typeIn($, 'bmuz go')
+  expect(cardOf(w).mode).toBe('asking')
+  await typeIn($, '0')
+  expect(events(w).some((j: any) => j.ev === 'card.skip')).toBe(true)
+})
+
+test('F247: a pick-only card takes no typed words: they are chat, and the card stays', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w, prompts } = bmuzCardWorld(on)
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 't.lock' } as any)
+  await typeIn($, 'what happens if I lock it?')
+  expect(cardOf(w).mode).toBe('asking')
+  expect(events(w).some((j: any) => j.ev === 'answer')).toBe(false)
+  expect(prompts[prompts.length - 1]).toMatch(/^what happens if I lock it\?/)
+})
+
 test('F232: a free line comes back word for word and opens "the next message is the answer"; said as written, the turn ends open with no nudge', async ($, on) => {
   mock.clock(on, { now: 1000 })
   const { w, prompts } = sayWorld(on)
