@@ -462,6 +462,21 @@ function mergeResults(finished, resultsBy) {
   return Object.assign({}, ...finished.map(id => (resultsBy && resultsBy[id]) || {}))
 }
 
+// F247 review fix 5: the card a state may keep when `stepId` is the step running (null: none runs). A step's or a gate's
+// card belongs to its own step only; a step-in's card and the next-stage offer belong to no step and stay, but a step's
+// card under a step-in goes by the same rule. Returns the card, or null.
+export function cardFor(card, stepId) {
+  if (!card || typeof card !== 'object') return null
+  if (card.kind === 'stepin' || card.kind === 'offer') {
+    if (!card.under) return card
+    const under = cardFor(card.under, stepId)
+    if (under === card.under) return card
+    const { under: _gone, ...rest } = card
+    return under ? { ...rest, under } : rest
+  }
+  return stepId && card.step === stepId ? card : null
+}
+
 // Takes steps off the finished list (undo, a gate sending the creative back): their results
 // and retry counts go too, so they run fresh.
 function dropSteps(state, drop) {
@@ -470,6 +485,8 @@ function dropSteps(state, drop) {
   const retries = Object.fromEntries(Object.entries(state.retries || {}).filter(([id]) => !drop.has(id)))
   // (F245 fix 3: nor a reply waiting for its ruling, nor an ask-back — the step starts again clean)
   const out = { ...state, finished, resultsBy, retries, ask: null, sketchWait: null, boxes: [], opened: null, said: null, reply: null, askedBack: null, results: state.resultsBy ? mergeResults(finished, resultsBy) : state.results }
+  // (F247 review fix 5: every caller leaves no step running: no step's card stays; a step-in's or the offer's does)
+  if (state.card) out.card = cardFor(state.card, null)
   // (F241: a step taken off loses what it kept across "again")
   if (state.againKept) out.againKept = Object.fromEntries(Object.entries(state.againKept).filter(([id]) => !drop.has(id)))
   // A skipped step taken off the finished list runs for real next time.
@@ -1599,6 +1616,7 @@ export function finish(state, step, result) {
     lastBox: null,
     reply: null, // (F245 fix 3: nor a reply waiting for its ruling, nor an ask-back — a wrap-up ends the step too)
     askedBack: null,
+    ...(state.card ? { card: cardFor(state.card, null) } : {}), // (F247 review fix 5: the step's card ends with it, open or closed)
     back: state.back && state.back.step === step.id ? null : state.back || null,
     current: null,
     status: 'idle',
@@ -1636,7 +1654,8 @@ export function undoTo(p, state, stepId) {
   if (i < 0) return { error: `"${stepId}" isn't a finished step; pick one of: ${state.finished.join(', ') || 'none yet'}` }
   const redo = state.finished.slice(i).reverse()
   const dropped = dropSteps(state, new Set(redo))
-  return { state: { ...dropped, againKept: {}, current: null, status: 'idle', startedAt: null, blocked: null }, redo }
+  // (F247 review fix 5: no card survives an undo — the next-stage offer neither: the stage isn't done any more)
+  return { state: { ...dropped, againKept: {}, current: null, status: 'idle', startedAt: null, blocked: null, ...(state.card ? { card: null } : {}) }, redo }
 }
 
 // The creative's "try again" on a BLOCKED step: the block is lifted and the step gets 2 fresh retries.
@@ -1654,7 +1673,9 @@ export function begin(state, step, now) {
   // (F245: a reply waiting for its ruling and a box asked back belong to their step; another step starts without them)
   const reply = state.reply && state.reply.step === step.id ? state.reply : null
   const askedBack = state.askedBack && state.askedBack.step === step.id ? state.askedBack : null
-  return { ...state, current: step.id, status, startedAt: now, said, ...(reply || state.reply ? { reply } : {}), ...(askedBack || state.askedBack ? { askedBack } : {}) }
+  // (F247 review fix 5: another step's card, left on record, never answers this one's questions)
+  const card = state.card ? cardFor(state.card, step.id) : undefined
+  return { ...state, current: step.id, status, startedAt: now, said, ...(reply || state.reply ? { reply } : {}), ...(askedBack || state.askedBack ? { askedBack } : {}), ...(state.card ? { card } : {}) }
 }
 
 // A talk step's "must" lines not handed out yet (state.said): step_done is refused, naming them, until each was said
