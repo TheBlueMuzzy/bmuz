@@ -4267,15 +4267,23 @@ test('F242 fix 8: record.json is checkpointed with a step and put back by an und
   expect(w.files['/proj/.bmuz/record.json']).toBe(was)
 })
 
+// (F247) the next-stage offer is BMUZ's card: he types the number of "On to Define"
+async function onToDefine($: any, w: any) {
+  const offer = JSON.parse(w.files['/proj/.bmuz/state.json']).card
+  const ch = offer && offer.lines[0].choices.find((c: any) => c.label === 'On to Define')
+  await $.prompt.submit({ text: String(ch ? ch.n : 'no offer card') } as any)
+  await turn($, 't1b')
+}
+
 test('F242 fix 8: a stage switch archives record.json; the new stage starts with no items, keeping only the clashes still on the card and the ones settled', async ($, on) => {
   mock.clock(on, { now: 1000 })
-  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => ({ result: { questions: e.questions, answers: { [e.questions[0].question]: 'On to Define' } } }))
   const { w } = staged(on, 'ideate', { current: 'bricks', status: 'working', finished: ['spark', 'experience'], results: { brief: 'a lighthouse', slug: 'lighthouse' }, resultsBy: { spark: { brief: 'a lighthouse', slug: 'lighthouse' } } })
   const rec = { pending: [], ruled: [{ id: 'q-1', ruling: 'open' }], sweep: { source: 'Ideate', stage: 'ideate', at: '2026-12-06', ids: ['q-1'] }, conflicts: { 'conflict-f-aaaaaa-bbbbbb': { qid: 'q-cccccc' } }, settled: ['f-dddddd|eeeeee'] }
   w.files['/proj/.bmuz/record.json'] = JSON.stringify(rec)
   await start($, true)
   await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { found: 'a storm' } } as any)
   await turn($, 't1')
+  await onToDefine($, w)
   expect(JSON.parse(w.files['/proj/bmuz.json']).pipeline).toBe('define')
   expect(JSON.parse(w.files['/proj/.bmuz/stages/1-ideate/record.json'])).toEqual(rec)
   expect(JSON.parse(w.files['/proj/.bmuz/record.json'])).toEqual({ pending: [], ruled: [], sweep: null, conflicts: rec.conflicts, settled: rec.settled })
@@ -4399,13 +4407,13 @@ test('F246: a decision that replaces an earlier one passes "replaces" to the wri
 
 test('F246: a stage switch keeps the replacements and every copy\'s ruling, so a copy ruled in one stage is not asked again in the next', async ($, on) => {
   mock.clock(on, { now: 1000 })
-  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => ({ result: { questions: e.questions, answers: { [e.questions[0].question]: 'On to Define' } } }))
   const { w } = staged(on, 'ideate', { current: 'bricks', status: 'working', finished: ['spark', 'experience'], results: { brief: 'a lighthouse', slug: 'lighthouse' }, resultsBy: { spark: { brief: 'a lighthouse', slug: 'lighthouse' } } })
   const rec = { pending: [], ruled: [], sweep: null, conflicts: {}, settled: [], replaced: { 'd-111111': { by: 'd-222222', chapters: [8], at: '2026-12-07' } }, copies: { 'c-aaaaaa': { ruling: 'true', why: 'a different rule', at: '2026-12-07' } } }
   w.files['/proj/.bmuz/record.json'] = JSON.stringify(rec)
   await start($, true)
   await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { found: 'a storm' } } as any)
   await turn($, 't1')
+  await onToDefine($, w)
   expect(JSON.parse(w.files['/proj/bmuz.json']).pipeline).toBe('define')
   expect(JSON.parse(w.files['/proj/.bmuz/record.json'])).toEqual({ pending: [], ruled: [], sweep: null, conflicts: {}, settled: [], replaced: rec.replaced, copies: rec.copies })
 })
