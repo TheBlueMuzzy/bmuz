@@ -1,0 +1,1 @@
+{ "name": "bmuz-card", "version": "0.1.0", "description": "F247 proof: BMUZ's own question card above the chat box", "types": "./types/index.d.ts" }
