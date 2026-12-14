@@ -2190,6 +2190,154 @@ export function cardLineProblems(script) {
   return out
 }
 
+// ---- F247 task 4: the card itself, drawn from the engine's own state (state.card in .bmuz/state.json) ----
+// Claude never copies a box: a box line said (or a gate, a step-in, the next-stage offer) opens state.card; the chat box
+// is the answer field; the prompt hook reads each typed message through cardInput. Nothing answers before Enter.
+// state.card = { step, kind: step | gate | stepin | offer, stepin?, lines: [{ id, key, question, header, parts, choices:
+// [{ n, label, description, hint? }], many, pickOnly, why, slots }], i, answers: [answer | null], mode: asking | reading
+// | review | closed, pointed: k | null, under? (the card a step-in covered) }.
+// An answer: { kind: 'pick', labels, more } | { kind: 'typed', text } | { kind: 'skip' }.
+// Muzzy's open question 2 (2026-12-14, the plan's pick): a choice + his words reads "<label> — <his words>". One place:
+export const CARD_JOIN = ' — '
+// Muzzy's open question 1 (the plan's pick): a one-question card answers on Enter (no summary); a group ends on the
+// summary and "Submit answers". One place:
+export const CARD_SUMMARY_FROM = 2
+// A "show:" longer than this doesn't fit above the chat box: Claude writes it in the chat and the card says so.
+export const CARD_SHOW_MAX = { chars: 600, lines: 10 }
+export const CARD_CLOSE = /^(close|cancel|stop|not now|close card)[.!]?$/i
+export const CARD_SUBMIT = /^(submit|send)( (my )?answers)?[.!]?$/i
+
+// The card's lines from renderLine's box results (the engine's own words). opts: { step, kind, stepin, slots }.
+export function cardFrom(rendered, opts = {}) {
+  const lines = (Array.isArray(rendered) ? rendered : []).filter(r => r && r.kind === 'box').map(r => {
+    const long = r.show && isLongShow(r.show)
+    return {
+      id: r.id,
+      key: boxKey(r),
+      question: long ? `${r.ask}\n(shown above, in the chat)` : r.box.question,
+      header: r.box.header,
+      parts: r.card || '',
+      choices: r.box.options.map((o, k) => ({ n: String(k + 1), label: o.label, description: o.description || '', ...(o.hint !== undefined ? { hint: o.hint } : {}) })),
+      many: !!r.box.multiSelect,
+      pickOnly: !!r.box.pickOnly,
+      why: r.box.why || opts.why || '',
+      slots: opts.slots || {},
+    }
+  })
+  if (!lines.length) return null
+  return { step: opts.step ?? null, kind: opts.kind || 'step', ...(opts.stepin ? { stepin: opts.stepin } : {}), lines, i: 0, answers: lines.map(() => null), mode: 'asking', pointed: firstTyping(lines[0]) }
+}
+export const isLongShow = show => String(show).length > CARD_SHOW_MAX.chars || String(show).split('\n').length > CARD_SHOW_MAX.lines
+const firstTyping = line => { const k = (line && line.choices || []).findIndex(c => c.hint !== undefined); return k < 0 ? null : k }
+
+// The card the creative can answer now (not closed), or null. A step's card belongs to the step running now; a gate's
+// to the gate that waits; a step-in's and the next-stage offer's to no step.
+export function cardOpen(state) {
+  const c = cardHeld(state)
+  return c && c.mode !== 'closed' ? c : null
+}
+// The card on record, open or closed (closed: "bmuz go" reopens it), when it still belongs where the run is.
+export function cardHeld(state) {
+  const c = state && state.card
+  if (!c || !Array.isArray(c.lines) || !c.lines.length) return null
+  if (c.kind === 'stepin' || c.kind === 'offer') return c
+  return c.step && c.step === state.current ? c : null
+}
+// Lines not answered yet (a skip counts as answered for now: the creative chose it).
+export const cardLeft = card => (card && Array.isArray(card.answers) ? card.answers.filter(a => !a).length : 0)
+
+// One answer into the card; the card moves to the next open line, or to review (a group), or is done (one question).
+export function cardAnswer(card, i, answer) {
+  const answers = [...card.answers]
+  answers[i] = answer
+  const nextOpen = answers.findIndex((a, k) => k > i && !a)
+  const firstOpen = answers.findIndex(a => !a)
+  const at = nextOpen >= 0 ? nextOpen : firstOpen
+  if (at >= 0) return { ...card, answers, i: at, mode: 'asking', pointed: firstTyping(card.lines[at]) }
+  return { ...card, answers, mode: card.lines.length >= CARD_SUMMARY_FROM ? 'review' : 'done', pointed: null }
+}
+
+// One typed message, read against the open card. Returns { card, act }: act.type is
+// pass (not the card's: a /command, "bmuz …", nothing open, empty) · close · skip · point · pick · typed · submit ·
+// change · chat (typed while it is reading an answer or showing the summary: plain chat, the card stays).
+// Nothing answers before Enter, so every act comes from one whole typed message.
+export function cardInput(card, text) {
+  const t = String(text ?? '').trim()
+  if (!card || card.mode === 'closed' || card.mode === 'done' || !t || t.startsWith('/') || /^bmuz\b/i.test(t)) return { card, act: { type: 'pass' } }
+  if (CARD_CLOSE.test(t)) return { card: { ...card, mode: 'closed' }, act: { type: 'close' } }
+  if (card.mode === 'review') {
+    if (CARD_SUBMIT.test(t)) return { card, act: { type: 'submit' } }
+    const ch = t.match(/^change\s+(\d{1,2})$/i)
+    const i = ch ? Number(ch[1]) - 1 : -1
+    if (ch && card.lines[i]) return { card: { ...card, mode: 'asking', i, pointed: firstTyping(card.lines[i]) }, act: { type: 'change', i } }
+    return { card, act: { type: 'chat' } }
+  }
+  if (card.mode === 'reading') return { card, act: { type: 'chat' } }
+  const i = card.i
+  const line = card.lines[i]
+  if (t === '0') return { card: cardAnswer(card, i, { kind: 'skip' }), act: { type: 'skip', i, line: line.id } }
+  const nums = line.many ? t.match(/^(\d{1,2}(?:\s*[,\s]\s*\d{1,2})*)(?:[\s,.:)–—-]+(\D[\s\S]*))?$/) : t.match(/^(\d{1,2})(?:[\s,.:)–—-]+([\s\S]+))?$/)
+  if (nums) {
+    const ks = nums[1].split(/[\s,]+/).filter(Boolean).map(n => Number(n) - 1)
+    const more = String(nums[2] ?? '').trim()
+    const chosen = ks.map(k => line.choices[k])
+    if (chosen.length && chosen.every(Boolean)) {
+      // a way to answer by typing: its number alone points the chat box's hint at it; with words, the words are the answer
+      if (chosen.length === 1 && chosen[0].hint !== undefined) {
+        if (!more) return { card: { ...card, pointed: ks[0] }, act: { type: 'point', k: ks[0] } }
+        return { card: { ...card, mode: 'reading' }, act: { type: 'typed', i, line: line.id, text: more } }
+      }
+      if (chosen.every(c => c.hint === undefined)) {
+        const answer = { kind: 'pick', labels: chosen.map(c => c.label), ...(more ? { more } : {}) }
+        return { card: cardAnswer(card, i, answer), act: { type: 'pick', i, line: line.id, answer } }
+      }
+    }
+    // (a number that is no choice — "3 players" on a two-choice card — is their words)
+  }
+  if (line.pickOnly) return { card, act: { type: 'chat' } }
+  return { card: { ...card, mode: 'reading' }, act: { type: 'typed', i, line: line.id, text: t } }
+}
+
+// What an answer reads as: the picked labels (+ " — his words"), the typed words, or the skip.
+export function cardShown(answer) {
+  if (!answer) return ''
+  if (answer.kind === 'skip') return '(skipped for now)'
+  if (answer.kind === 'typed') return String(answer.text)
+  return `${answer.labels.join(', ')}${answer.more ? `${CARD_JOIN}${answer.more}` : ''}`
+}
+// The journal's answer text for a pick, in the shape scripts read ("<question>"="<label>", deliver.mjs boxPick):
+// his added words go in the journal's "more", never inside the quotes.
+export function cardAnswerText(line, answer) {
+  if (!answer || answer.kind !== 'pick') return String(answer && answer.text || '')
+  return `"${line.question}"="${answer.labels.join(', ')}"`
+}
+// The summary rows of a group: [{ i, header, shown }].
+export function cardSummary(card) {
+  return card.lines.map((l, i) => ({ i, header: l.header, shown: cardShown(card.answers[i]) }))
+}
+// The receipt: the creative's answer as their own message in the chat. One question: the answer itself; a group:
+// "My answers:" and one row each.
+export function cardReceipt(card) {
+  if (card.lines.length < CARD_SUMMARY_FROM) return cardShown(card.answers[0]) || '(skipped for now)'
+  return ['My answers:', ...cardSummary(card).map(r => `• ${r.header}: ${r.shown || '(no answer)'}`)].join('\n')
+}
+// The chat box's hint while the card is up (null: Claude Code's own).
+export function cardPlaceholder(card) {
+  if (!card || card.mode === 'closed' || card.mode === 'done') return null
+  if (card.mode === 'reading') return 'Claude is reading your answer…'
+  if (card.mode === 'review') return 'Type "submit" (or click Submit answers), then Enter'
+  const line = card.lines[card.i]
+  const c = card.pointed !== null && card.pointed !== undefined ? line.choices[card.pointed] : null
+  if (c && c.hint !== undefined) return c.hint
+  return line.many ? 'Type the numbers ("1 3"), and more words if you like, then Enter' : 'Type a number (and more words if you like), then Enter'
+}
+// What Claude is told beside a card's answer that needs no ruling (a choice of the script's own, a skip).
+export function cardNote(card, line, answer, then) {
+  const shown = cardShown(answer)
+  const what = answer.kind === 'skip' ? 'skipped it for now (nothing stored)' : `picked "${shown}" (stored as their answer: one of the script's own choices, no ruling needed)`
+  return `BMUZ engine: the creative answered BMUZ's card "${line.header}" (line "${line.id}"): they ${what}.${then ? ` ${then}` : ''}`
+}
+
 const filled = v => v !== undefined && v !== null && v !== false && !(typeof v === 'string' && !v.trim()) && !(Array.isArray(v) && !v.length)
 const slotNames = t => [...String(t).matchAll(/\{([\w.]+)(#?)\}/g)].map(m => m[1]).filter(n => n !== '.')
 
@@ -2315,12 +2463,15 @@ export function renderLine(script, id, slots = {}) {
       const ctxSlots = it && typeof it === 'object' ? { ...s, ...it } : it !== null ? { ...s, '.': it } : s
       const lab = fillTemplate(o.label.replace(/\{\.\}/g, it !== null && typeof it !== 'object' ? String(it) : '{.}'), ctxSlots, nested)
       const desc = fillTemplate(o.description, ctxSlots, nested)
-      const miss = [...(lab.missing || []), ...(desc.missing || [])]
+      const hint = o.hint !== undefined ? fillTemplate(o.hint, ctxSlots, nested) : null
+      const miss = [...(lab.missing || []), ...(desc.missing || []), ...((hint && hint.missing) || [])]
       if (miss.length) return { error: `box "${id}" needs ${[...new Set(miss)].map(n => `{${n}}`).join(', ')} for its options` }
-      options.push({ label: lab.text.trim(), description: desc.text.trim() })
+      options.push({ label: lab.text.trim(), description: desc.text.trim(), ...(hint ? { hint: hint.text.trim() } : {}) })
     }
   }
-  if (options.length < 2 || options.length > 4) return { error: `box "${id}" would have ${options.length} option${options.length === 1 ? '' : 's'}; a question box takes 2 to 4 (give at most ${Math.max(0, 4 - line.box.options.filter(o => !o.each && !o.if).length)} items)` }
+  // (F247: a card takes 1–9 choices, up to 20 when a list makes them — Ideate's seven UI styles, sketch lists)
+  const most = line.box.options.some(o => o.each) ? CARD_EACH_MAX : CARD_CHOICES_MAX
+  if (options.length < 1 || options.length > most) return { error: `box "${id}" would have ${options.length} choice${options.length === 1 ? '' : 's'}; a card takes 1 to ${most} (give at most ${Math.max(0, most - line.box.options.filter(o => !o.each && !o.if).length)} items)` }
   // F235 task 9 (live look 4: four scope boxes, four tabs all "Scope"): a header may carry a slot ("header: {idea}"),
   // filled and cut to fit the tab (boxHeader)
   const h = fillTemplate(line.box.header, s, nested)
@@ -2329,7 +2480,7 @@ export function renderLine(script, id, slots = {}) {
   if (card && card.missing) return { error: `box "${id}" needs ${card.missing.map(n => `{${n}}`).join(', ')} in "slots" (its card)` }
   const ask = q.text.trim()
   const show = shown ? shown.text.trim() : ''
-  return { id, kind: 'box', box: { question: withShown(ask, show, line.box.showFirst), header: boxHeader(h.text), multiSelect: line.box.many, options }, ...(card && card.text ? { card: card.text } : {}), ...(show ? { ask, show, showFirst: !!line.box.showFirst } : {}) }
+  return { id, kind: 'box', box: { question: withShown(ask, show, line.box.showFirst), header: boxHeader(h.text), multiSelect: line.box.many, options, ...(line.box.pickOnly ? { pickOnly: true } : {}), ...(line.box.why ? { why: line.box.why } : {}) }, ...(card && card.text ? { card: card.text } : {}), ...(show ? { ask, show, showFirst: !!line.box.showFirst } : {}) }
 }
 
 // (F245) A box's question with what it checks: above it or below it, as the script writes it.
@@ -2359,9 +2510,9 @@ function renderStepCard(parts, s, nested) {
   return missing.length ? { missing: [...new Set(missing)] } : { text: out.join('\n') }
 }
 
-// A question box's tab: AskUserQuestion takes 12 characters at most. Whole words while they fit ("Online play with
-// friends" → "Online play", "Traps variant (face-down…)" → "Traps"); a first word longer than 12 is cut.
-export const HEADER_MAX = 12
+// A card's name in its step row (F247: 24 characters at most; AskUserQuestion's tab took 12). Whole words while they
+// fit ("Traps variant (face-down Trap cards)" → "Traps variant face-down"); a first word longer than that is cut.
+export const HEADER_MAX = CARD_HEADER_MAX
 export function boxHeader(text) {
   const words = String(text || '').replace(/[()[\]{}"“”]/g, ' ').trim().split(/\s+/).filter(Boolean)
   let out = ''
