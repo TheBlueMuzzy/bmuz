@@ -19,3 +19,10 @@ test('review fix 8: the AskUserQuestion refusal tells Claude to ask with the car
   assert.match(E.ASK_REFUSAL, /"hint"/)
   assert.doesNotMatch(E.ASK_REFUSAL, /plain line/)
 })
+
+// ---- review fix 6: a pick's added words (the journal's "more") are the creative's own words too ----
+test('review fix 6: ideate.mjs answersFrom reads a pick\'s "more" as their words (quotes of them are checked against it)', async () => {
+  const { answersFrom } = await import('../plugin/scripts/ideate.mjs')
+  const lines = [JSON.stringify({ ev: 'answer', step: 'material', lines: ['ideate.material'], via: 'card', ruling: 'option', text: '"**Your Material**"="Never mind"', more: 'but there is a GitHub repo later' })]
+  assert.deepEqual(answersFrom(lines), ['Never mind', 'but there is a GitHub repo later'])
+})
