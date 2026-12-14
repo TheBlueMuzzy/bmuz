@@ -1132,6 +1132,8 @@ export function isPersonDeclining(res) {
 }
 
 // ---- Asking only through the question box (F228 task 3; discover-live-review-2026-11-09.md S3 and #20b) ----
+// F247: what Claude is told when it reaches for Claude Code's own question box in a BMUZ project.
+export const ASK_REFUSAL = `BMUZ engine: BMUZ asks with its own card, never AskUserQuestion. To ask the creative something, say the script's line (${'mcp__bmuz__say'} {"line": "<id>"}); a question the script doesn't have goes in one short plain line, and their reply comes in the chat.`
 // Every live talk step is told this, whatever its craft note says.
 export const ASK_RULE = 'Asking: every question to the creative goes through AskUserQuestion (their own words go in its "Other"). Never ask anything in plain text: the creative doesn\'t see it as a question and the run waits (a live run stalled 18 minutes on one). Nothing they must read goes in plain text in the same turn as the question box: the box covers it. Put it inside the question or the options\' descriptions, with at most one short line before the box. A turn of a talk step ends only with the box answered and more to do, or with step_done. Options: only real answers, two is fine, never filler. Never an option that only means "I\'ll type or paste it" (picking an option ends the question with nothing typed). Links, notes or any long text: never the box — ask in one short line as your whole reply and end your turn; their next chat message is the answer: every link or path in it is material, one item each; "never mind" means none. (The box\'s own "Type something." field is easy to miss and paste doesn\'t reach it until it\'s selected — live look 2026-11-10.) Anything that asks them to put files in this folder gives the folder\'s full path, so they can find it. If the creative closes the box without an answer (Esc, or "Type something." sent empty — the same thing to you), write ONE short line: "Nothing came through. Paste it as your next message, or say carry on." and end your turn; their next message is the answer. Never repeat it. Judge every reply before you use it (F245): an answer, a correction, or asked back — a question back, "I don\'t understand", "what am I answering?". Asked back is no answer: store nothing from it, rethink what you asked, answer them in your own words showing the thing it is about, and ask again in new words; never the same question restated.'
 export const MAX_NUDGES = 2
@@ -1460,7 +1462,7 @@ export function applyRuling(state, ruling) {
   const kept = clearAskedBack(state, answeredBoxes)
   const items = kept.askedBack && kept.askedBack.step === reply.step ? [...kept.askedBack.items] : []
   // (a box line — asked in a box, or a box opened as "Chat about this" — is reworded; a free question or a wait opens again)
-  const boxLine = !reply.ask || !!reply.box
+  const boxLine = (!reply.ask || !!reply.box) && !reply.card
   // (asked back again on the same box: one record, with their latest words)
   if (boxLine) for (const line of back) {
     const i = items.findIndex(x => x.line === line && x.key === keyOf(line))
@@ -1469,7 +1471,7 @@ export function applyRuling(state, ruling) {
     else items.push(item)
   }
   const next = { ...state, reply: null, askedBack: items.length ? { step: reply.step, items } : null }
-  if (back.length && !boxLine && reply.ask) next.ask = reply.ask
+  if (back.length && !boxLine && reply.ask && !reply.card) next.ask = reply.ask
   return { state: next, answered, answeredBoxes, askedBack: back.map(line => ({ line, words: wordsOf(line) })), byLine: read.byLine }
 }
 
@@ -1498,6 +1500,15 @@ export function clearAskedBack(state, boxes) {
   if (!a || !Array.isArray(a.items)) return state
   const left = a.items.filter(x => !(boxes || []).some(b => b && b.line === x.line && String(b.key || '') === x.key))
   return { ...state, askedBack: left.length ? { ...a, items: left } : null }
+}
+// F247: step_done while the step's card waits for the creative (open, or closed with lines unanswered, or a typed answer
+// still being read): refused. (A wrap-up is the creative's choice, and passes.)
+export function cardHold(state) {
+  const c = cardHeld(state)
+  if (!c || c.kind !== 'step') return null
+  if (!cardLeft(c) && c.mode !== 'reading' && c.mode !== 'review') return null
+  const line = c.lines[c.i] || c.lines[0]
+  return `BMUZ engine: BMUZ's card ("${line.header}") still waits for the creative's answer${c.mode === 'closed' ? ' (they closed it; "bmuz go" brings it back)' : ''}, so the step isn't finished. End your turn: their answer comes back with what to do.`
 }
 // step_done while a box is asked back: the step stays open until it is asked again and answered.
 export function askedBackHold(state) {
@@ -1554,11 +1565,9 @@ export function judgeTool(p, state, call, opts = {}) {
   if (opts.auto && call.tool === 'AskUserQuestion') {
     return { allow: false, why: `BMUZ engine: auto run, nobody is here to answer. Don't ask: pick the sensible default, add {"question": "...", "picked": "..."} to the "asks" list in ${ENGINE_TOOL}'s result, and carry on.` }
   }
-  // F235 task 11: a step-in's own box (the research's "Does it change anything?" / "Ask again?", a bug's "how often"),
-  // handed out by the engine and asked exactly, may be asked at any moment: in a talk step, at a gate, between steps.
-  if (call.tool === 'AskUserQuestion' && !call.agentId && opts.stepInBox && !boxProblem([{ id: opts.stepInBox.id, n: 0, box: opts.stepInBox.box }], (call.input || {}).questions).why) {
-    return { allow: true, stepInBox: true }
-  }
+  // F247: BMUZ asks with its own card, in every BMUZ project, whatever the state (Muzzy 2026-12-14, on Claude's built-in
+  // box: "I'd rather just type directly to claude than use that current built-in box")
+  if (call.tool === 'AskUserQuestion') return { allow: false, why: ASK_REFUSAL }
   // F215: the creative may step in with a bug at any moment (between steps, at a gate, during a helper's run): the report
   // is a side trip that leaves the step's record as it was (the motor writes it through bugs.mjs).
   if (call.tool === BUG_TOOL && !call.agentId) return { allow: true }
@@ -1911,6 +1920,8 @@ export function isStalled(p, state, now, defaultMs, opts = {}) {
   if (opts.askOpen) return false
   // (a talk step with its ask for links open is waiting on the creative, not stalled; so is a sketch waiting for ➤ Send)
   if (askOpen(state) || sketchWaiting(state)) return false
+  // (F247: a step whose card waits for the creative — open, or closed for "bmuz go" — is waiting, not stalled)
+  if (cardHeld(state)) return false
   const step = stepById(p, state.current)
   const limit = (step && step.timeoutMs) || defaultMs
   const since = Math.max(state.startedAt, Number(state.activeAt) || 0)
@@ -2204,6 +2215,8 @@ export const CARD_JOIN = ' — '
 export const CARD_SUMMARY_FROM = 2
 // A "show:" longer than this doesn't fit above the chat box: Claude writes it in the chat and the card says so.
 export const CARD_SHOW_MAX = { chars: 600, lines: 10 }
+// What Claude is told when a box line put the card up.
+export const CARD_THEN = 'BMUZ\'s own card is up above the chat box: it asks this itself (the question, its choices, "What\'s this for?"), and the creative answers in the chat box. Write the "say" text if there is one, and nothing else: never the question, never the choices. Then end your turn; their answer comes back with what to do.'
 export const CARD_CLOSE = /^(close|cancel|stop|not now|close card)[.!]?$/i
 export const CARD_SUBMIT = /^(submit|send)( (my )?answers)?[.!]?$/i
 
@@ -2243,6 +2256,19 @@ export function cardHeld(state) {
   if (c.kind === 'stepin' || c.kind === 'offer') return c
   return c.step && c.step === state.current ? c : null
 }
+// A state read at start-up (F247): what the old question box left goes — boxes handed to Claude, a "next, …" wait, an
+// ask-back waiting for a reword, a box opened as "Chat about this" — so the step asks again with the card; a step-in's card
+// (its moment is gone) gives back the card it covered; a finished card goes.
+export function cardLoad(state) {
+  if (!state || typeof state !== 'object') return state
+  const { boxes, waitFor, askedBack, ...rest } = state
+  let card = rest.card || null
+  while (card && (card.kind === 'stepin' || card.mode === 'done')) card = card.under || null
+  if (rest.ask && rest.ask.box) rest.ask = null
+  if (rest.card !== undefined) rest.card = card
+  return rest
+}
+
 // Lines not answered yet (a skip counts as answered for now: the creative chose it).
 export const cardLeft = card => (card && Array.isArray(card.answers) ? card.answers.filter(a => !a).length : 0)
 
@@ -2860,8 +2886,8 @@ export function linesList(script, ids) {
 // What Claude is told to do with a line it asked for (the say tool's answer). auto = nobody can answer.
 export function sayNext(r, auto, last = false) {
   if (r.kind === 'box') return auto
-    ? 'Auto run: nobody can answer the box. Take the creative\'s answer from the test answers (or the sensible default, listed in "asks") and carry on; don\'t call AskUserQuestion.'
-    : 'Call AskUserQuestion now with exactly this box: the same question, header, options (label and description) and multiSelect, in this order. Nothing else written before it beyond one short line.'
+    ? 'Auto run: nobody can answer the card. Take the creative\'s answer from the test answers (or the sensible default, listed in "asks") and carry on.'
+    : CARD_THEN
   if (r.kind === 'free') return auto
     ? 'Auto run: write exactly the "say" text now, as text in your reply before any other tool call; then take the creative\'s answer from the test answers (or the sensible default, listed in "asks") and carry on in this turn.'
     : 'Write exactly the "say" text as your whole reply — nothing before or after it, no question box — and end your turn. The creative\'s next chat message is the answer.'
