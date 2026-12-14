@@ -1589,15 +1589,6 @@ test('F228: a "when" step whose result says no is skipped (journaled), and the r
   expect(String(doc.text)).toMatch(/All good/)
 })
 
-test('F228: the creative\'s answer to the question box is journaled, so a script can check their "own words"', async ($, on) => {
-  mock.clock(on, { now: 1000 })
-  on('tool.call', { tool: 'AskUserQuestion' }, () => ({ result: 'User has answered your questions: "How does it end?"="first to 11"' }))
-  const { w } = shown(on)
-  await start($, true)
-  await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: 'How does it end?' }] } as any)
-  expect(w.files['/proj/.bmuz/journal.jsonl']).toMatch(/"ev":"answer","step":"ask","text":"User has answered your questions: \\"How does it end\?\\"=\\"first to 11\\""/)
-})
-
 // ---- F228 task 3: asking only through the question box ----
 test('F228: a live talk step whose turn ends with a plain-text question is nudged at once (twice at most), not left to the watchdog', async ($, on) => {
   mock.clock(on, { now: 1000 })
@@ -1608,7 +1599,7 @@ test('F228: a live talk step whose turn ends with a plain-text question is nudge
   expect(prompts[prompts.length - 1]).toMatch(/^BMUZ engine — this message comes from the BMUZ engine, not the creative \(step "ask"\)\. The last message asked "Tell me the concept in your own words\?" in plain text/)
   expect(w.files['/proj/.bmuz/journal.jsonl']).toMatch(/"ev":"nudge","step":"ask","n":1,"question":"Tell me the concept in your own words\?"/)
   await done('t2', 'Fine.')
-  expect(prompts[prompts.length - 1]).toMatch(/ended without the question box or step_done/)
+  expect(prompts[prompts.length - 1]).toMatch(/ended without a question or step_done/)
   const before = prompts.length
   await done('t3', 'Still here?')
   expect(prompts.length).toBe(before) // two nudges used: the watchdog covers it from here
@@ -1637,14 +1628,13 @@ test('F228 review: the creative\'s clarifying question answered in plain text is
 })
 
 
-test('F232: an "onBack" step is skipped on the way through; "Not yet" at the gate runs it, told what the creative answered', async ($, on) => {
+test('F232 / F247 (main\'s call 5): an "onBack" step is skipped on the way through; "Not yet" with his words at the gate\'s card runs it, and its prompt carries those words', async ($, on) => {
   mock.clock(on, { now: 1000 })
   const prompts: string[] = []
   on('prompt.submit', (_: any, e: any) => { prompts.push([String(e.text), ...(e.context ?? [])].join(String.fromCharCode(10))); return { text: e.text } })
   on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
-  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => ({ result: { questions: e.questions, answers: { [e.questions[0].question]: 'Not yet: change something' } } }))
   const w = world(on, base({ current: null, status: 'idle', finished: ['name'] }))
-  w.files.SCRIPT = ['## define.lock.box · box', '? Lock the concept?', 'header: Lock', '- Not yet: change something — next, tell me what', '- Lock it: on to Design', ''].join(String.fromCharCode(10))
+  w.files.SCRIPT = ['## define.lock.box · box', '? Lock the concept?', 'header: Lock', '- Not yet: change something — hint: Type what to change', '- Lock it: on to Design', ''].join(String.fromCharCode(10))
   w.files.PIPELINE = JSON.stringify({ ...PIPE, steps: [PIPE.steps[0],
     { id: 'change', kind: 'talk', needs: ['name'], onBack: true, tools: ['Read'], craft: 'craft/name.md', results: ['chapters'] },
     { id: 'lock', kind: 'gate', needs: ['change'], line: 'define.lock.box', approve: 'Lock it: on to Design', backTo: 'change' }] })
@@ -1653,8 +1643,11 @@ test('F232: an "onBack" step is skipped on the way through; "Not yet" at the gat
   await turn($, 't1')
   const js = () => w.files['/proj/.bmuz/journal.jsonl'].split('\n').filter(Boolean).map((l: string) => JSON.parse(l))
   expect(js().find((j: any) => j.ev === 'step.skip' && j.step === 'change')).toMatchObject({ onBack: true })
-  expect(js().find((j: any) => j.ev === 'gate.back')).toMatchObject({ step: 'lock', back: { step: 'change', answer: 'Not yet: change something' } })
-  expect(prompts.some(p => /^BMUZ step "change"/.test(p) && /The creative answered "Not yet: change something" at "define\.lock\.box", so this step runs again/.test(p))).toBe(true)
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).card).toMatchObject({ kind: 'gate', step: 'lock' })
+  await $.prompt.submit({ text: '1 the first player is random' } as any)
+  await turn($, 't2')
+  expect(js().find((j: any) => j.ev === 'gate.back')).toMatchObject({ step: 'lock', back: { step: 'change', answer: 'the first player is random' } })
+  expect(prompts.some(p => /^BMUZ step "change"/.test(p) && /the first player is random/.test(p) && /don't ask what to change/.test(p))).toBe(true)
 })
 
 // ---- F215: stepping in with a bug (a side trip that leaves the step as it was) and the fix run beside the stage ----
@@ -1694,7 +1687,7 @@ const keep = (s: any) => ({ current: s.current, status: s.status, results: s.res
 const PITCH_BOX = { question: "How's that?", header: 'The pitch', multiSelect: false, options: [{ label: 'Keep it', description: '' }, { label: 'Change something', description: 'next, tell me what' }] }
 const talked = (prompts: string[]) => prompts.filter(p => /step "name"/.test(p)).length
 
-test('F215: a bug that comes as the answer to a question box is logged; the line comes back word for word; the step\'s record is untouched and the box is asked again', async ($, on) => {
+test('F215 / F247: a bug typed as the answer to BMUZ\'s card is logged; the line comes back word for word; the step\'s record is untouched and the card asks again', async ($, on) => {
   mock.clock(on, { now: 1000 })
   const { w, prompts } = bugWorld(on, { current: 'name', status: 'working', retries: { name: 1 } })
   await start($, true)
@@ -1703,13 +1696,14 @@ test('F215: a bug that comes as the answer to a question box is logged; the line
   await turn($, 't-go')
   const box: any = await $.tool.call({ tool: SAY, line: 'define.pitch.how' } as any)
   expect(refused(box)).toBe(false)
-  await $.tool.call({ tool: 'AskUserQuestion', questions: [PITCH_BOX] } as any)
+  await $.prompt.submit({ text: 'the score is cut off on my phone' } as any) // his words in the chat box: held for the ruling
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).card.mode).toBe('reading')
   const before = keep(JSON.parse(w.files['/proj/.bmuz/state.json']))
   const r: any = await $.tool.call(REPORT as any)
   expect(refused(r)).toBe(false)
   const out = JSON.parse(String(r.result))
   expect(out.say).toBe(LOGGED)
-  expect(out.then).toMatch(/carry on with step "name" exactly where it was: the bug came in place of an answer, so ask the step's open question again/)
+  expect(out.then).toMatch(/carry on with step "name" exactly where it was: BMUZ's card is still up with its question \(the bug came in place of an answer\)/)
   expect(w.runs.some(a => /bugs[.]mjs$/.test(a[1]) && a[2] === 'add' && JSON.parse(a[3]).report.title === 'Score cut off on phone')).toBe(true)
   expect(keep(JSON.parse(w.files['/proj/.bmuz/state.json']))).toEqual(before)
   expect(events(w).find((j: any) => j.ev === 'bug')).toMatchObject({ id: 'B004', level: 'P2', now: false, step: 'name' })
@@ -1717,10 +1711,12 @@ test('F215: a bug that comes as the answer to a question box is logged; the line
   await $.turn.complete({ answer: out.say, durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
   expect(events(w).filter((j: any) => j.ev === 'said').pop()).toMatchObject({ lines: ['bug.logged'], missing: [] })
   expect(prompts.some(p => /was not written word for word/.test(p))).toBe(false)
-  await $.tool.call({ tool: SAY, line: 'define.pitch.how' } as any)
-  const again: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [PITCH_BOX] } as any)
-  expect(refused(again)).toBe(false)
-  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).retries).toEqual({ name: 1 })
+  // the card asks its question again; nothing was stored as the step's answer
+  const st = JSON.parse(w.files['/proj/.bmuz/state.json'])
+  expect(st.card).toMatchObject({ mode: 'asking', i: 0 })
+  expect(st.reply ?? null).toBe(null)
+  expect(events(w).some((j: any) => j.ev === 'answer' && j.step === 'name')).toBe(false)
+  expect(st.retries).toEqual({ name: 1 })
 })
 
 test('F215: a bug typed while a free question is open: told to ask that question again; "bmuz bug <words>" is the same step-in and leaves the question open', async ($, on) => {
@@ -1940,35 +1936,25 @@ test('F215 review fix 7: "bmuz stage" during a fix run is refused: finish or sto
 })
 
 const OFTEN_BOX = { question: 'Does it happen every time, or just once?', header: 'How often', multiSelect: false, options: [{ label: 'Every time', description: '' }, { label: 'Just once', description: '' }, { label: 'Not sure', description: '' }] }
-test('F215 review fix 9: the step-in\'s "how often" box is kept apart from the step\'s record: the step\'s own box is still pending after it, and an unasked one is dropped at the turn\'s end', async ($, on) => {
+test('F215 review fix 9 / F247: the step-in\'s "how often" card goes over the step\'s card and keeps apart from its record: its answer is the bug report\'s, and the step\'s card comes back', async ($, on) => {
   mock.clock(on, { now: 1000 })
-  const { w } = bugWorld(on, { current: 'name', status: 'working' })
+  const { w, prompts } = bugWorld(on, { current: 'name', status: 'working' })
   await start($, true)
   await $.tool.call({ tool: SAY, line: 'define.pitch.how' } as any)
-  const boxes = () => JSON.parse(w.files['/proj/.bmuz/state.json']).boxes.map((b: any) => b.id)
-  expect(boxes()).toEqual(['define.pitch.how'])
+  const card = () => JSON.parse(w.files['/proj/.bmuz/state.json']).card
+  expect(card()).toMatchObject({ kind: 'step', step: 'name' })
   const r: any = await $.tool.call({ tool: 'mcp__bmuz__bug', ask: true } as any)
-  expect(JSON.parse(String(r.result)).box.question).toBe(OFTEN_BOX.question)
-  expect(boxes()).toEqual(['define.pitch.how'])
+  expect(refused(r)).toBe(false)
+  expect(card()).toMatchObject({ kind: 'stepin', stepin: 'bug.often', mode: 'asking' })
+  expect(card().lines[0].question).toBe(OFTEN_BOX.question)
+  expect(card().under).toMatchObject({ kind: 'step', step: 'name' })
   expect(events(w).some((j: any) => j.ev === 'line' && j.line === 'bug.often')).toBe(false)
   expect(events(w).find((j: any) => j.ev === 'stepin.box')).toMatchObject({ during: 'name' })
-  expect(refused(await $.tool.call({ tool: 'AskUserQuestion', questions: [OFTEN_BOX] } as any))).toBe(false)
-  expect(boxes()).toEqual(['define.pitch.how'])
-  expect(refused(await $.tool.call({ tool: 'AskUserQuestion', questions: [PITCH_BOX] } as any))).toBe(false)
-  // one handed out but never asked goes at the turn's end
-  await $.tool.call({ tool: 'mcp__bmuz__bug', ask: true } as any)
-  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
-  expect(refused(await $.tool.call({ tool: 'AskUserQuestion', questions: [OFTEN_BOX] } as any))).toBe(true)
-})
-
-test('F215 review fix 9: the answer to the step-in box is journaled as the bug report\'s, not as the step\'s own answer', async ($, on) => {
-  mock.clock(on, { now: 1000 })
-  const { w } = bugWorld(on, { current: 'name', status: 'working' })
-  await start($, true)
-  await $.tool.call({ tool: 'mcp__bmuz__bug', ask: true } as any)
-  await $.tool.call({ tool: 'AskUserQuestion', questions: [OFTEN_BOX] } as any)
+  await $.prompt.submit({ text: '1' } as any)
+  expect(prompts[prompts.length - 1]).toMatch(/^Every time/)
   expect(events(w).some((j: any) => j.ev === 'answer' && j.step === 'name')).toBe(false)
   expect(events(w).some((j: any) => j.ev === 'stepin.answer' && j.during === 'name')).toBe(true)
+  expect(card()).toMatchObject({ kind: 'step', step: 'name', mode: 'asking' }) // the step's own card is back
 })
 
 // ---- F216: Develop's loop: a "loop" script step runs the feature pipeline once per feature, each run kept ----

@@ -2523,6 +2523,7 @@ async function bugTool($: any, e: any) {
     if (ctx.auto || r.error || !talkOpen) return { result: JSON.stringify({ then: `No question here${ctx.auto ? ' (auto run: nobody to ask)' : ''}: report it now with what you have ("often": "not sure").` }) }
     // (F247: asked in BMUZ's own card, over the step's; its answer comes back with what to do — stepinCard)
     await openCard($, E.cardFrom([r], { step: step.id, kind: 'stepin', stepin: 'bug.often' }))
+    await journal($, { ev: 'stepin.box', during: step.id, line: 'bug.often' })
     return { result: JSON.stringify({ card: [r.box.header], then: `${E.CARD_THEN} Then report the bug with ${E.BUG_TOOL}.` }) }
   }
   const report = { title: e.title, level: typeof e.level === 'string' ? e.level.trim().toUpperCase() : e.level, steps: e.steps, expected: e.expected, actual: e.actual, often: e.often, evidence: e.evidence, now: e.now }
