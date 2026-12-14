@@ -2079,30 +2079,37 @@ export function parseScript(text) {
       // "header:" line; every question is a box now, so a free line's words move into the box as they were)
       let inQuestion = false
       for (const l of body.split('\n')) {
-        const more = inQuestion && !/^(header:|many:|show:|- )/.test(l)
+        const more = inQuestion && !/^(header:|many:|show:|pick:|why:|- )/.test(l)
         if (!more) inQuestion = false
         if (more) box.question = `${box.question}\n${l}`
         else if (/^\?\s/.test(l)) { box.question = l.slice(2).trim(); inQuestion = true }
         else if (/^header:\s*/.test(l)) box.header = l.replace(/^header:\s*/, '').trim()
         else if (/^many:\s*yes\s*$/.test(l)) box.many = true
+        // (F247: "pick: only" = a closed card, answered by its choices alone; "why:" = what "What's this for?" says)
+        else if (/^pick:\s*only\s*$/.test(l)) box.pickOnly = true
+        else if (/^why:/.test(l)) box.why = l.replace(/^why:\s*/, '').trim()
         // (F245, B014: a check box carries what it checks — "show: {lines}", its slots required — shown with the
         // question: above it when written before the "?" line, below it when after; kept as it is when the box is reworded)
         else if (/^show:/.test(l)) { box.show = l.replace(/^show:\s*/, '').trim(); box.showFirst = !box.question }
         else if (/^- /.test(l)) {
           const m = l.slice(2).match(/^(?:\[(if|each) (\w+)\]\s+)?(.*?)(?: — (.*))?$/)
-          box.options.push({ label: m[3].trim(), description: (m[4] || '').trim(), ...(m[1] ? { [m[1]]: m[2] } : {}) })
+          // (F247: a description that starts "hint:" makes the choice a way to answer by typing: the words after it are
+          // what the chat box's hint says; any other choice is a whole answer)
+          const desc = (m[4] || '').trim()
+          const hint = desc.match(/^hint:\s*(.*)$/)
+          box.options.push({ label: m[3].trim(), description: hint ? '' : desc, ...(hint ? { hint: hint[1].trim() } : {}), ...(m[1] ? { [m[1]]: m[2] } : {}) })
         } else if (!box.question && /^(done|try|todo):\s/.test(l)) {
           // (F236: the step card's parts, before the question: what just happened, what to open, the one thing to do)
           const k = l.match(/^(done|try|todo):/)[1]
           box.card = { ...(box.card || {}), [k]: l.slice(k.length + 1).trim() }
-        } else if (l.trim()) problems.push(`box "${cur.id}": the line "${l.slice(0, 60)}" isn't "done:", "try:", "todo:" (the card, before the question), "? question", "show:", "header:", "many: yes" or "- option"`)
+        } else if (l.trim()) problems.push(`box "${cur.id}": the line "${l.slice(0, 60)}" isn't "done:", "try:", "todo:" (the card, before the question), "? question", "show:", "header:", "many: yes", "pick: only", "why:" or "- option"`)
       }
       box.question = box.question.replace(/^\n+|\s+$/g, '')
       if (!box.question) problems.push(`box "${cur.id}" has no "? question" line`)
       if (box.show === '') problems.push(`box "${cur.id}": "show:" names nothing (the slot it shows, like "show: {lines}")`)
-      if (!box.header || box.header.length > 12) problems.push(`box "${cur.id}" needs a "header:" of 12 characters at most`)
+      if (!box.header || box.header.length > CARD_HEADER_MAX) problems.push(`box "${cur.id}" needs a "header:" of ${CARD_HEADER_MAX} characters at most`)
       if (!box.options.length) problems.push(`box "${cur.id}" has no options`)
-      if (box.options.filter(o => !o.if && !o.each).length > 4) problems.push(`box "${cur.id}" has more than 4 options`)
+      if (box.options.filter(o => !o.each).length > CARD_CHOICES_MAX) problems.push(`box "${cur.id}" has more than ${CARD_CHOICES_MAX} choices`)
       cur.box = box
     }
     lines[cur.id] = { id: cur.id, kind: cur.kind, added: cur.added, ...(cur.kind === 'box' ? { box: cur.box } : { text: cur.text }), ...(cur.card ? { card: cur.card } : {}) }
@@ -2120,7 +2127,67 @@ export function parseScript(text) {
     if (cur) cur.body.push(raw)
   }
   close()
-  return { lines, problems }
+  // (F247: the card rules; enforced once script.md is in the card format — CARD_RULES_ON — and always listed)
+  const out = { lines, problems }
+  out.cardProblems = cardLineProblems(out)
+  if (CARD_RULES_ON) problems.push(...out.cardProblems)
+  return out
+}
+
+// ---- F247: BMUZ's own question card (Muzzy 2026-12-14, after 9 proof rounds) — the line format's rule ----
+// "any time you need an answer from the user, you have to give them the opportunity to actually type that in, and the
+// explanation/expectation should be clear" + "don't do multiple steps to get 1 piece of info". A card's choice is one of
+// two things, never a step: a WAY TO ANSWER BY TYPING ("- label — hint: what the chat box asks for": its number only
+// points the chat box's hint at it) or a WHOLE ANSWER (number + Enter answers with its label). A card with no typing
+// choice is closed ("pick: only"). The format, for the words' writer: docs/card-format.md.
+// CARD_RULES_ON: false while script.md is rewritten to the format (F247 task 3); the problems are listed by
+// check-pipeline meanwhile, and refused once it is true.
+export const CARD_RULES_ON = false
+export const CARD_HEADER_MAX = 24
+export const CARD_CHOICES_MAX = 9
+export const CARD_EACH_MAX = 20
+export const CARD_HINT_MAX = 70
+const TYPING_WORD = '(paste|type|write|enter|drop|give|share|send|tell)'
+const STAND_IN_LABEL = [
+  new RegExp(`\\b(i'?ll|i will|let me|i can|i want to)\\s+(just\\s+)?${TYPING_WORD}\\b`, 'i'),
+  /^\s*(paste|type|write|tell me)\b/i,
+  new RegExp(`\\b${TYPING_WORD}\\s+(it|them|that|the\\s+\\w+|a\\s+\\w+|my\\s+\\w+)\\s+(here|in|instead|next|below)\\b`, 'i'),
+  /\bin (my|your) own words\b/i,
+]
+const STAND_IN_DESC = [
+  /\b(paste|type|write|enter)\b[^.]*\b(in|into)\s+["'“‘]?(other|type something|the chat)\b/i,
+  new RegExp(`\\b(i'?ll|i will|let me)\\s+(just\\s+)?${TYPING_WORD}\\b`, 'i'),
+  /\bwhat I (share|paste|type|write|send) next\b/i,
+  /\b(tell|ask) me (what|which|how|why|where)\b/i,
+  /\bin (my|your) own words\b/i,
+]
+const BUILT_IN_STAND_IN = /^\s*(type something|chat about this|other|something else)\.?\s*$/i
+const NAMES_LINKS = /\b(paste|links?|urls?)\b/i
+const SAYS_NONE = /\b(no|never|without|nothing|none|not)\b/i
+export function cardLineProblems(script) {
+  const out = []
+  for (const l of Object.values((script && script.lines) || {})) {
+    if (l.kind !== 'box') continue
+    const at = `card "${l.id}"`
+    const opts = l.box.options || []
+    for (const o of opts) {
+      const label = String(o.label || '')
+      const desc = String(o.description || '')
+      if (BUILT_IN_STAND_IN.test(label)) { out.push(`${at}: "${label}" is Claude Code's built-in box talking; the card's chat box is where they type: drop it, or make it a way to answer by typing ("- Tell me — hint: Type …")`); continue }
+      if (o.hint !== undefined) {
+        if (!o.hint) out.push(`${at}: the choice "${label}" says "hint:" with nothing after it (what the chat box asks them to type)`)
+        else if (o.hint.length > CARD_HINT_MAX) out.push(`${at}: the hint of "${label}" is ${o.hint.length} characters; the chat box shows ${CARD_HINT_MAX} at most (one line)`)
+        continue
+      }
+      if (/^next\b/i.test(desc)) { out.push(`${at}: the choice "${label} — ${desc}" is a step (pick it, then type): make it a way to answer by typing, "- ${label} — hint: Type …"`); continue }
+      if (STAND_IN_LABEL.some(r => r.test(label)) || STAND_IN_DESC.some(r => r.test(desc))) { out.push(`${at}: the choice "${label}" stands in for typing but is a whole answer (picking it answers with nothing typed): make it "- ${label} — hint: Type …"`); continue }
+      if (NAMES_LINKS.test(`${label} ${desc}`) && !SAYS_NONE.test(`${label} ${desc}`)) out.push(`${at}: the choice "${label}" is about links or pasting, but is a whole answer (there is nowhere to paste): make it "- ${label} — hint: Paste links (Alt+V): …"`)
+    }
+    const typing = opts.filter(o => o.hint !== undefined)
+    if (l.box.pickOnly && typing.length) out.push(`${at}: "pick: only" with a way to answer by typing ("${typing[0].label}"): a closed card has none`)
+    if (!l.box.pickOnly && !typing.length) out.push(`${at}: no way to answer by typing: add one ("- Tell me — hint: Type …"), or mark it "pick: only" when its choices are the only answers`)
+  }
+  return out
 }
 
 const filled = v => v !== undefined && v !== null && v !== false && !(typeof v === 'string' && !v.trim()) && !(Array.isArray(v) && !v.length)

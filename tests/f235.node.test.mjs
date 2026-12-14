@@ -323,7 +323,7 @@ test('task 9: define.scope.need\'s tab is its idea, whole words cut to 12 charac
   assert.equal(tab('AI'), 'AI')
   for (const idea of ['Online play with friends', 'Tutorial with progressive hints', 'a very long name with many words']) assert.ok(tab(idea).length <= E.HEADER_MAX)
   // every box in the script still fits its tab
-  for (const [id, l] of Object.entries(script.lines)) if (l.kind === 'box' && !/\{/.test(l.box.header)) assert.ok(l.box.header.length <= 12, id)
+  for (const [id, l] of Object.entries(script.lines)) if (l.kind === 'box' && !/\{/.test(l.box.header)) assert.ok(l.box.header.length <= E.CARD_HEADER_MAX, id)
 })
 
 // ---- task 8: every question is a question box — a building block for the whole process ----
@@ -370,7 +370,7 @@ test('task 8 (c): every converted question keeps the script\'s words in its box,
     assert.equal(l.kind, 'box', id)
     assert.ok(l.added, id)
     assert.ok(l.box.options.length >= 2 && l.box.options.length <= 4, id)
-    assert.ok(l.box.header.length <= 12, id)
+    assert.ok(l.box.header.length <= E.CARD_HEADER_MAX, id)
     assert.ok(!l.box.options.some(o => /chat about this|type something/i.test(o.label)), id)
   }
   // the words are the free line's, a heading and its lines kept in the box's question
@@ -425,7 +425,7 @@ test('task 11: research.found keeps the script\'s words in its box, "No, carry o
   assert.equal(lost.box.question, 'Your research on "how do co-op games end?" stopped when the window closed. Ask again?')
   assert.deepEqual(lost.box.options.map(o => o.label), ['Not now', 'Ask again'])
   for (const l of [found, lost]) {
-    assert.ok(l.box.header.length <= 12)
+    assert.ok(l.box.header.length <= E.CARD_HEADER_MAX)
     assert.equal(E.fakeTypeOptionProblem([l.box]), null)
   }
 })

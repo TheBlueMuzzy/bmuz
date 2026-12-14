@@ -40,13 +40,13 @@ export function specFragments(html) {
   return out
 }
 
-test('the script file reads: no problems, every box 2–4 options with a short header', () => {
+test('the script file reads: no problems, every box a short header (F247: 24 at most) and a choice', () => {
   assert.deepEqual(script.problems, [])
   const ids = Object.keys(script.lines)
   assert.ok(ids.length >= 70, `${ids.length} lines`)
   for (const l of Object.values(script.lines)) {
     assert.ok(E.SCRIPT_KINDS.includes(l.kind), l.id)
-    if (l.kind === 'box') assert.ok(l.box.header.length <= 12 && l.box.options.length >= 1, l.id)
+    if (l.kind === 'box') assert.ok(l.box.header.length <= E.CARD_HEADER_MAX && l.box.options.length >= 1, l.id)
   }
 })
 
