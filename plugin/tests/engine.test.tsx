@@ -2507,7 +2507,6 @@ const FOUND_TEXT = `Here's what I found:${NL}· ${FOUND.join(`${NL}· `)}${NL}So
 // F235 task 11: the two research questions are boxes (the words above are the found box's question)
 const FOUND_BOX = { question: FOUND_TEXT, header: 'Research', multiSelect: false, options: [{ label: 'No, carry on', description: 'it changes nothing' }, { label: 'Yes', description: 'next, tell me what changes' }] }
 const lostBox = (q: string, why: string) => ({ question: `Your research on "${q}" stopped ${why}. Ask again?`, header: 'Research', multiSelect: false, options: [{ label: 'Not now', description: 'carry on where we were' }, { label: 'Ask again', description: 'start the same research again' }] })
-const CLARIFY_FOUND = 'The user wants to clarify these questions.\n    Start by asking them what they would like to clarify.\n\n    Questions asked:\n- "Here\'s what I found:"\n  (No answer provided)'
 const answered = (box: any, a: string) => ({ result: `User has answered your questions: "${box.question}"="${a}". You can now continue with the user's answers in mind.` })
 // A world whose step "ask" is a talk step, then a flow step and a gate, with the research lines; research.mjs answers like
 // the real one.
@@ -3397,8 +3396,6 @@ function boxWorld(on: any) {
   s.w.files.SCRIPT = BOX_SCRIPT
   return s
 }
-const CLARIFY = 'The user wants to clarify these questions.\n    This means they may have additional information, context or questions for you.\n    Take their response into account and then reformulate the questions if appropriate.\n    Start by asking them what they would like to clarify.\n\n    Questions asked:\n- "Your Material"\n  (No answer provided)'
-const boxOf = (r: any) => JSON.parse(String(r.result)).box
 
 test('F235 task 8 / F247: the card\'s typed answer is journaled with its line; the ask for links tells Claude its typed words are their material', async ($, on) => {
   mock.clock(on, { now: 1000 })
@@ -3643,9 +3640,10 @@ test('F241: the sketch card hands back with no box; BMUZ listens while it waits,
   expect(said(got).say).toBe('Got your S02 values: Button size 81 · Locked look 2')
   const box: any = await $.tool.call({ tool: SAY, line: 'design.sketch.answered', slots: { sketch: 'S02' } } as any)
   expect(refused(box)).toBe(false)
-  expect(boxOf(box).question).toBe('Did S02 answer its question?')
+  expect(cardOf(s.w).lines[0].question).toBe('Did S02 answer its question?')
   // the wait is over: a late press is turned away by the listener (send-wait.json says nothing waits)
   expect(JSON.parse(s.w.files['/proj/.bmuz/send-wait.json'])).toEqual({})
+  await $.prompt.submit({ text: '1' } as any) // (F247: answered on BMUZ's card)
   // the step ends: the listener is stopped (asked to quit, so it takes its send.js with it)
   await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no' } } as any)
   await turn($, 't2')
@@ -3706,14 +3704,12 @@ test('F241: "Got your values" carries the engine\'s own words for the values, co
 test('F241 review 2b: words handed to a row that never drew them are not "shown": the turn\'s end asks for them', async ($, on) => {
   mock.clock(on, { now: 1000 })
   on('session.messages', () => ({ value: [{ role: 'user', text: 'go' }] }))
-  on('tool.call', { tool: 'AskUserQuestion' }, () => ({ result: 'User has answered your questions: "How\'s that?"="Keep it"' }))
   const s = sayWorld(on)
   await start($, true)
   const r: any = await $.tool.call({ tool: SAY, line: ['define.pitch', 'define.pitch.how'], tool_use_id: 'toolu_say' } as any)
-  const box = boxOf(r)
+  expect(refused(r)).toBe(false)
   const sum = await $.ui.mount({ plugin: 'bmuz', surface: 'terminal', component: 'AssistantMessage', props: { text: 'x', isFirstOfReply: true, isSummary: true } } as any)
   await sum.unmount()
-  expect(refused(await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: box.question, header: box.header, multiSelect: false, options: box.options }] } as any))).toBe(false)
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
   expect(events(s.w).filter((j: any) => j.ev === 'said').pop()).toMatchObject({ missing: ['define.pitch'] })
 })
@@ -3875,8 +3871,8 @@ test('F241 rework (B010, L4): a note that says the sketch missed leads to the "m
   expect(events(s.w).find((j: any) => j.ev === 'sketch.note')).toMatchObject({ sketch: 'S02', missed: true })
   const box: any = await $.tool.call({ tool: SAY, line: 'design.sketch.missed', slots: { sketch: 'S02' } } as any)
   expect(refused(box)).toBe(false)
-  expect(boxOf(box).question).toBe('S02 missed the mark. What next?')
-  expect(boxOf(box).options.map((o: any) => o.label)).toEqual(['Rework it', 'Move on', 'Something to add'])
+  expect(cardOf(s.w).lines[0].question).toBe('S02 missed the mark. What next?')
+  expect(cardOf(s.w).lines[0].choices.map((o: any) => o.label)).toEqual(['Rework it', 'Move on', 'Something to add'])
   // the wait is over: no values, no press
   expect(JSON.parse(s.w.files['/proj/.bmuz/state.json']).sketchWait).toBeNull()
   expect(JSON.parse(s.w.files['/proj/.bmuz/send-wait.json'])).toEqual({})
@@ -3907,6 +3903,7 @@ test('F241 rework (B010, L6): "again" goes back to the build with the rework agr
   await $.turn.complete({ answer: said(card).say, durationMs: 1, isAborted: false, turnId: 't0', reason: 'answer' } as any)
   await $.prompt.submit({ text: MISSED_NOTE } as any)
   await $.tool.call({ tool: SAY, line: 'design.sketch.missed', slots: { sketch: 'S02' } } as any)
+  await $.prompt.submit({ text: '1' } as any) // (F247: "Rework it", on BMUZ's card)
   const how: any = await $.tool.call({ tool: SAY, line: 'design.sketch.rework', slots: { sketch: 'S02', how: ['drag a card onto the Planet', 'no Next button'] } } as any)
   expect(said(how).say).toBe("Here's how I'd rebuild S02, from the GDD and what you said:\n· drag a card onto the Planet\n· no Next button")
   // "again" with no reason in its answers is refused (it would only show the same again)
@@ -4501,7 +4498,6 @@ const SIRIUS_REPLIES = [
   "what question am I answering? reframe the question. you're waiting because you didn't ask anything.",
   "you're getting stuck. you're reading a script without doing any actual thinking. you're on rails, when I want you to be on rails with a flexible brain. i said I didn't understand you, and you just restated things. is it because I'm answering in 3, and not in 4?",
 ]
-const typedBack = (q: string, words: string) => ({ result: `The user answered: "${q}"="${words}". Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.` })
 function rbWorld(on: any) {
   const s = shown(on)
   const p = JSON.parse(s.w.files.PIPELINE)
@@ -4510,7 +4506,6 @@ function rbWorld(on: any) {
   s.w.files.SCRIPT = RB_SCRIPT
   return s
 }
-const askBox = ($: any, box: any) => $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: box.question, header: box.header, multiSelect: !!box.multiSelect, options: box.options }] } as any)
 const answersFor = (w: any, line: string) => events(w).filter((j: any) => j.ev === 'answer' && ((j.lines || []).includes(line) || j.line === line))
 
 
