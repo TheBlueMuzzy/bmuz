@@ -152,7 +152,10 @@ async function showCard($: any) {
 async function openCard($: any, card: any) {
   const prev = ctx.state.card
   const under = card.kind === 'stepin' && prev && prev.kind !== 'stepin' ? { under: prev } : {}
-  ctx.state = { ...ctx.state, card: { ...card, ...under } }
+  // (review fix 3: while the card is up, it takes "1 yes": it says so when the hand-off card has questions waiting)
+  let waits = false
+  try { waits = (await readList($, 'questions.json')).some((q: any) => q && (q.status === 'open' || q.status === 'parked')) } catch (err) { waits = false }
+  ctx.state = { ...ctx.state, card: { ...card, ...under, ...(waits ? { handoffWaits: true } : {}) } }
   await journal($, { ev: 'card.open', step: card.step, kind: card.kind, lines: card.lines.map((l: any) => l.id) })
   await save($)
 }
@@ -185,6 +188,9 @@ function stepInHints(text: string) {
 async function cardTyped($: any, e: any, next: any, held: any, text: string): Promise<any> {
   const add = (more: string[], over: any = {}) => next({ ...e, ...over, context: [...(e.context ?? []), ...more] })
   if (held.mode === 'closed') {
+    // (review fix 3: with the card closed, "1 yes" answers the hand-off card's numbered questions first, as it always did)
+    const noted = ctx.broken ? null : await recordAnswerLines($, text)
+    if (noted) return next({ ...e, text: `${text}\n(${noted})` })
     await journal($, { ev: 'card.chat', step: held.step, closed: true })
     return add([`BMUZ engine: BMUZ's card ("${held.lines[held.i].header}") is closed: the creative closed it, and its answers are kept. This message is plain chat, not an answer to it: reply to it; "bmuz go" brings the card back.`, ...stepInHints(text)])
   }
@@ -4138,6 +4144,8 @@ export const register: Register = on => {
         <Button key="card-close" plain dimColor label="✕ close (nothing is sent)" onPress={() => cardButton($, { close: true })} />
       </Box>
     )
+    // (review fix 3: the hand-off card's numbered questions wait while this card takes the numbers typed)
+    const handoffLine = c.handoffWaits ? <Text key="card-handoff" dimColor>Answers to the hand-off card's questions wait until this card is done</Text> : null
     if (c.mode === 'review') {
       return (
         <Box flexDirection="column">
@@ -4145,6 +4153,7 @@ export const register: Register = on => {
           <Box flexDirection="column" borderStyle="round" borderColor="cyan" paddingX={1}>
             {steps}
             <Text> </Text>
+            {handoffLine}
             <Text bold>Check your answers. Nothing goes on until you submit.</Text>
             {E.cardSummary(c).map((r: any) => (
               <Box key={`sum:${r.i}`}>
@@ -4171,6 +4180,7 @@ export const register: Register = on => {
         {bandRow}
         <Box flexDirection="column" borderStyle="round" borderColor="cyan" paddingX={1}>
           {steps}
+          {handoffLine}
           {prev ? <Text dimColor>✓ {c.lines[c.i - 1].header}: {short(prev)}</Text> : null}
           {line.parts ? <Text>{line.parts}</Text> : null}
           <Text> </Text>

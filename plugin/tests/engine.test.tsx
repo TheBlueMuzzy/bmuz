@@ -4668,3 +4668,35 @@ test('F247 review fix 2: a step-in\'s card over the card being read — the ruli
   expect(cardOf(w).kind).toBe('stepin')
   expect(cardOf(w).under).toMatchObject({ kind: 'step', i: 1, mode: 'asking', answers: [{ kind: 'typed', text: 'shorter please' }, null] })
 })
+
+const HANDOFF_Q = JSON.stringify([{ n: 1, key: 'greeting', q: 'Should it say welcome?', kind: 'want', options: ['yes', 'no'], askedIn: 1, status: 'open', addedAt: '2026-11-09' }])
+test('F247 review fix 3: the card closed — "1 yes" answers the hand-off card\'s question 1 (recorded), never plain chat beside the card', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w, prompts } = bmuzCardWorld(on)
+  w.files['/proj/.bmuz/questions.json'] = HANDOFF_Q
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 't.how' } as any)
+  await typeIn($, 'close')
+  await typeIn($, '1 yes')
+  expect(JSON.parse(w.files['/proj/.bmuz/decisions.json'] ?? '[]')).toMatchObject([{ key: 'greeting', answer: 'yes' }])
+  expect(prompts[prompts.length - 1]).not.toMatch(/is closed: the creative closed it/)
+  expect(cardOf(w).mode).toBe('closed')
+  // (plain chat with the card closed still gets the closed card's note)
+  await typeIn($, 'how long will this take?')
+  expect(prompts[prompts.length - 1]).toMatch(/is closed: the creative closed it/)
+})
+
+test('F247 review fix 3: the card open — the card takes "1 yes"; with hand-off questions open, the card says their answers wait until it is done', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w } = bmuzCardWorld(on)
+  w.files['/proj/.bmuz/questions.json'] = HANDOFF_Q
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: 't.lock' } as any)
+  expect(cardOf(w).handoffWaits).toBe(true)
+  const ui = await $.ui.mount({ plugin: 'bmuz', surface: 'terminal', ...BAND } as any)
+  expect(await ui.find({ type: 'Text', text: 'Answers to the hand-off card\'s questions wait until this card is done' })).toBeDefined()
+  await ui.unmount()
+  await typeIn($, '1 yes')
+  expect(w.files['/proj/.bmuz/decisions.json'] ?? null).toBe(null)
+  expect(events(w).find((j: any) => j.ev === 'answer')).toMatchObject({ lines: ['t.lock'], text: '"Lock the concept?"="Not yet"', more: 'yes' })
+})

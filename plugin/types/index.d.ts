@@ -14,6 +14,8 @@ export type BmuzCard = {
   mode: 'asking' | 'reading' | 'review' | 'closed' | 'done'
   pointed: number | null
   under?: BmuzCard
+  handoffWaits?: boolean
+  decided?: { line: string; names?: string }
 }
 
 declare module 'claude-code' {
