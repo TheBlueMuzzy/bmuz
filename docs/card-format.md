@@ -30,7 +30,22 @@ many: yes                   (optional: pick any — "1 3" picks two)
   A hint is one line in the chat box: 70 characters at most. Start it with what to do: "Type …", "Paste …".
 - **A whole answer**: `- label — description` (description optional, a note under it).
   Number + Enter answers with the label's own words; a number may carry more words
-  ("2 but only on weekends" is saved as "<label> — but only on weekends").
+  ("2, but only on weekends" is saved as "<label> — but only on weekends").
+
+## How a leading number is read (F247 review fix 1, E.readNumber)
+
+- The number alone ("2", "1 3" on a pick-any card) picks it (a typing choice's number points its hint).
+- Number + a clear separator — `:` `)` `,` `—` `–` — then words picks it with those words, at once.
+- Number + plain words ("2 players race a rising tide", "2. They would say…") reads two ways. On a card with a
+  `hint:` choice nothing is stored yet: Claude rules it (F245) with `"reading": "choice"` (the choice + the words
+  after the number) or `"own"` (his words, the number part of them, stored untouched). On a `pick: only` card it picks,
+  the words in "more". At a gate (no ruling), another choice's number sends the words back as what to change; the
+  approve choice with words is never a silent approve ("2 great" approves; "2 but fix the colours first" is asked).
+- Never a number answer: a number glued to a word ("2-player", "1st", "3d"), more than two digits ("2026"), "2, 3" on a
+  one-choice card, a list typed one per line ("1. …" / "2. …"), and anything typed at Claude's own question (`{"ask"}`,
+  one typing choice). These are his words, untouched.
+- His words always say which typing choice they came in through (the pointed one; the first from the start): the
+  reply, the stored answer and Claude's note carry it as `choice`.
 
 ## The rules the check enforces (cardLineProblems)
 
