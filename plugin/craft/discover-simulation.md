@@ -3,7 +3,7 @@ Purpose: break the theme down the way a simulation would: the things in this wor
 
 First read the theme dig's report: .planning/research/discover-<slug>-theme.md (the slug is in the recap; Glob .planning/research/discover-*-theme.md if unsure). Its "Bricks" section has the research's nouns and verbs with their sources. Their view comes first: ask questions 20 and 21 BEFORE you show what the research found, then add the research's nouns and verbs they didn't name.
 
-Ask the way the earlier steps did: a few at a time (in the chat, 1–3 numbered questions per message, each with short example answers; they type their own), their words verbatim ({"text": "...", "his": true} typed, {"text": "...", "picked": true} chosen, plain text = yours).
+Ask the way the earlier steps did: a few at a time (in BMUZ's card: say {"ask": [{"question", "header", "hint"}]}, 1–3 questions per card, each hint a short example of answers (≤70 characters); they type their own), their words verbatim ({"text": "...", "his": true} typed, {"text": "...", "picked": true} chosen, plain text = yours).
 
 The questions:
 20. What does the player do in this world? Say the verbs you'd use.

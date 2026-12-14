@@ -1,7 +1,7 @@
 Craft note (discover, step "theme" — discover-creative-research.md section 6, questions 15–19; then the theme dig's research questions, H10 H21).
 Purpose: what the creative already sees, hears and knows of this world, and its tone; then the questions the theme dig research will answer. Collect, never choose.
 
-Ask the way the earlier steps did: a few at a time (in the chat, 1–3 numbered questions per message, each with short example answers spanning the range; they type their own), their view first, their words verbatim ({"text": "...", "his": true} typed, {"text": "...", "picked": true} chosen, plain text = your suggestion).
+Ask the way the earlier steps did: a few at a time (in BMUZ's card: say {"ask": [{"question", "header", "hint"}]}, 1–3 questions per card, each hint a short example of answers spanning the range (≤70 characters); they type their own), their view first, their words verbatim ({"text": "...", "his": true} typed, {"text": "...", "picked": true} chosen, plain text = your suggestion).
 
 The questions:
 15. When you picture this world, what do you see, hear and touch?
