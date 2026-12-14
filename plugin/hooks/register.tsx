@@ -2169,13 +2169,24 @@ async function recordRuling($: any, step: any, reply: any, out: any) {
   // F247: a typed answer in the card: answered, the card moves on; asked back, it stays on that question (no reword:
   // Claude answers them in the chat, the card keeps the script's words)
   if (reply.card) {
-    const c = ctx.state.card
-    if (c && c.mode === 'reading') {
-      const done = out.answered.length ? E.cardAnswer(c, c.i, { kind: 'typed', text: String(reply.text) }) : { ...c, mode: 'asking' }
-      ctx.state = { ...ctx.state, card: done, ...(out.answered.length ? { lastBox: { step: reply.step, line: reply.lines[0], slots: (c.lines[c.i] && c.lines[c.i].slots) || {} } } : {}) }
-      if (done.mode === 'done') endCard()
+    // (review fix 2: the card the words were typed at, whatever its mode — closed while Claude read them, it still takes
+    // the ruled answer and stays closed, its answers kept; never asked again after "bmuz go". A step-in's card may have
+    // gone over it meanwhile: the answer lands on the card under it.)
+    const top = ctx.state.card
+    const under = top && top.kind === 'stepin' && top.under ? top.under : null
+    const c = under || top
+    if (c && c.kind === 'step' && c.step === reply.step && c.lines[c.i] && c.lines[c.i].id === reply.lines[0] && !c.answers[c.i]) {
+      const closed = c.mode === 'closed'
+      const moved = out.answered.length ? E.cardAnswer(c, c.i, { kind: 'typed', text: String(reply.text) }) : { ...c, mode: 'asking' }
+      const done = closed && moved.mode !== 'done' ? { ...moved, mode: 'closed' } : moved
+      const card = under ? (done.mode === 'done' ? (({ under: _u, ...rest }: any) => rest)(top) : { ...top, under: done }) : done
+      ctx.state = { ...ctx.state, card, ...(out.answered.length ? { lastBox: { step: reply.step, line: reply.lines[0], slots: (c.lines[c.i] && c.lines[c.i].slots) || {} } } : {}) }
+      if (done.mode === 'done' && !under) endCard()
       notes.length = 0
-      if (out.askedBack.length) notes.push('BMUZ engine: asked back — nothing is stored as their answer, and BMUZ\'s card stays up on that question. Rethink what you asked: answer them in your own words, short, showing the thing it is about (no question box, no list of choices), and end your turn; their next message in the chat box is the answer.')
+      if (closed && done.mode === 'closed') notes.push(out.askedBack.length
+        ? 'BMUZ engine: asked back — nothing is stored as their answer. BMUZ\'s card is closed (the creative closed it; "bmuz go" brings it back): answer them in your own words, short, and end your turn.'
+        : 'BMUZ engine: stored. BMUZ\'s card is closed (the creative closed it, and its answers are kept; "bmuz go" brings it back): reply in one short line and end your turn.')
+      else if (out.askedBack.length) notes.push('BMUZ engine: asked back — nothing is stored as their answer, and BMUZ\'s card stays up on that question. Rethink what you asked: answer them in your own words, short, showing the thing it is about (no question box, no list of choices), and end your turn; their next message in the chat box is the answer.')
       else if (done.mode === 'done') notes.push(E.answerNote(reply.ask, String(reply.text)))
       else if (done.mode === 'review') notes.push('BMUZ engine: stored. BMUZ\'s card now shows all their answers for "Submit answers": write nothing else and end your turn.')
       else notes.push(`BMUZ engine: stored. BMUZ's card asks its next question itself ("${done.lines[done.i].header}"): write nothing else and end your turn.`)
