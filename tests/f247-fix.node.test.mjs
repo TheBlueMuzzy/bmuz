@@ -66,3 +66,98 @@ test('review fix 5: a step beginning drops another step\'s card; its own card (a
   const stepin = E.cardFrom(BOX5, { step: 'loop', kind: 'stepin', stepin: 'bug.often' })
   assert.equal(E.begin({ ...s, card: stepin }, P5.steps[2], 5).card, stepin)
 })
+
+// ---- review fix 1: a leading number (main's call, keeping Muzzy's "a number may carry more words") ----
+// A bare number picks (or points); a number + a clear separator (":" ")" "," "—") + words picks with those words; a
+// number + plain words on a card that has a typing choice goes to Claude's ruling with both readings named; on a
+// pick-only card it still picks with "more". Falling through as typed, the text is his, untouched.
+const act = (c, t) => E.cardInput(c, t).act
+test('review fix 1: a number glued to a word, or a year, is their own words — the text untouched, no choice reading', () => {
+  const c = realCard('ideate.idea')
+  for (const t of ['2-player co-op about tides', '1st place wins', '3d game', '4X strategy', '2026 is when it\'s set', '1st person puzzle']) {
+    const a = act(c, t)
+    assert.equal(a.type, 'typed', t)
+    assert.equal(a.text, t, t)
+    assert.equal(a.numbered, undefined, t)
+  }
+})
+test('review fix 1: a number + plain words on a card with a typing choice is never stored at once: Claude rules it, both readings named', () => {
+  const c = realCard('ideate.idea')
+  const two = act(c, '2 players race a rising tide')
+  assert.deepEqual(two, { type: 'typed', i: 0, line: 'ideate.idea', text: '2 players race a rising tide', choice: 'Tell me about it', numbered: { k: 1, labels: ['Not sure yet'], typing: false, more: 'players race a rising tide' } })
+  assert.equal(E.cardInput(c, '2 players race a rising tide').card.mode, 'reading')
+  assert.deepEqual(act(c, '3 kingdoms fight over one river').numbered, { k: 2, labels: ['It\'s in my notes'], typing: false, more: 'kingdoms fight over one river' })
+  const duel = act(c, '1 v 1 duel in a lighthouse')
+  assert.equal(duel.text, '1 v 1 duel in a lighthouse')
+  assert.deepEqual(duel.numbered, { k: 0, labels: ['Tell me about it'], typing: true, more: 'v 1 duel in a lighthouse' })
+  // (the numbered-answer cards: "2. They would say…" is their answer to question 2 as much as choice 2)
+  for (const [id, t, slots] of [['ideate.feelings', '2. They would say "I almost had it"'], ['ideate.spark', '2 the moment in Outer Wilds when the sun explodes'], ['define.loop', '2. You draw, then place, so you can score'], ['ideate.open.ask', '2 to 4 players, about 20 minutes', { questions: ['How many players?', 'How long is a game?'] }]]) {
+    const a = act(realCard(id, slots), t)
+    assert.equal(a.type, 'typed', id)
+    assert.equal(a.text, t, id)
+    assert.equal(a.numbered.k, 1, id)
+  }
+})
+test('review fix 1: a list typed one per line ("1. …" "2. …") is their own words, untouched', () => {
+  const t = `1. a comeback in the last turn${NL}2. "that was close"`
+  const a = act(realCard('ideate.feelings'), t)
+  assert.equal(a.type, 'typed')
+  assert.equal(a.text, t)
+  assert.equal(a.numbered, undefined)
+})
+test('review fix 1: a bare number picks; a clear separator (":" ")" "," "—") + words picks with them; "2, 3" on a single-choice card is their words', () => {
+  const c = realCard('ideate.idea')
+  assert.deepEqual(act(c, '2').answer, { kind: 'pick', labels: ['Not sure yet'] })
+  assert.deepEqual(act(c, '1'), { type: 'point', k: 0 })
+  for (const t of ['2: only on weekends', '2) only on weekends', '2, only on weekends', '2 — only on weekends', '2—only on weekends', '2 – only on weekends']) {
+    assert.deepEqual(act(c, t).answer, { kind: 'pick', labels: ['Not sure yet'], more: 'only on weekends' }, t)
+  }
+  // (a typing choice named clearly: his words are the answer, through that choice)
+  assert.deepEqual(act(c, '1: a game about cats'), { type: 'typed', i: 0, line: 'ideate.idea', text: 'a game about cats', choice: 'Tell me about it' })
+  const two = act(c, '2, 3')
+  assert.equal(two.type, 'typed')
+  assert.equal(two.text, '2, 3')
+  // ("-" and "." are no separators: "2-player" is a word, "2." starts a numbered answer)
+  assert.equal(act(c, '2- later').type, 'typed')
+})
+test('review fix 1: on a pick-only card a number + words still picks, with his words in "more"', () => {
+  const c = realCard('bug.often')
+  assert.equal(c.lines[0].pickOnly, true)
+  assert.deepEqual(act(c, '1 yes really').answer, { kind: 'pick', labels: [c.lines[0].choices[0].label], more: 'yes really' })
+  assert.deepEqual(act(c, '2. once, I think').answer, { kind: 'pick', labels: [c.lines[0].choices[1].label], more: 'once, I think' })
+})
+test('review fix 1: Claude\'s own question (one typing choice) takes every message as the answer — "1 v 1 duel", even "1"', () => {
+  const c = E.cardFrom(E.adHocLines([{ question: 'How many players?', header: 'Players', hint: 'Type how many' }]).lines, { step: 's' })
+  for (const t of ['1 v 1 duel', '1', '2 to 4']) {
+    const a = act(c, t)
+    assert.equal(a.type, 'typed', t)
+    assert.equal(a.text, t, t)
+    assert.equal(a.numbered, undefined, t)
+  }
+})
+test('review fix 1: a reply with two readings needs "reading" with its ruling ("choice" | "own"); asked back needs none', () => {
+  const reply = { step: 's', lines: ['ideate.idea'], text: '2 players race a rising tide', card: true, choice: 'Tell me about it', numbered: { k: 1, labels: ['Not sure yet'], typing: false, more: 'players race a rising tide' } }
+  const note = E.rulingNote(reply)
+  assert.match(note, /choice 2 "Not sure yet" plus their words "players race a rising tide"/)
+  assert.match(note, /their own words "2 players race a rising tide"/)
+  assert.match(note, /"reading": "choice" or "own"/)
+  const st = { status: 'working', current: 's', reply }
+  assert.match(E.applyRuling(st, 'answer').why, /"reading"/)
+  assert.equal(E.applyRuling(st, 'answer', 'own').reading, 'own')
+  assert.equal(E.applyRuling(st, 'answer', 'choice').reading, 'choice')
+  assert.equal(E.applyRuling(st, 'asked back').why, undefined)
+  assert.match(E.applyRuling(st, 'answer', 'mine').why, /"reading"/)
+})
+
+// ---- review fix 4: the typing choice pointed at (the first, from the start) is carried with their words ----
+test('review fix 4: their words carry the pointed typing choice — "Partly" from the start, "Something to add" after its number', () => {
+  const c = realCard('design.sketch.answered', { sketch: 'S02' })
+  assert.equal(act(c, 'the timer bar should be red').choice, 'Partly')
+  const pointed = E.cardInput(c, '4')
+  assert.deepEqual(pointed.act, { type: 'point', k: 3 })
+  assert.deepEqual(E.cardInput(pointed.card, 'the timer bar should be red').act, { type: 'typed', i: 0, line: 'design.sketch.answered', text: 'the timer bar should be red', choice: 'Something to add' })
+  const eight = realCard('define.feelings.eight')
+  assert.equal(act(eight, 'challenge and discovery').choice, 'Tell me')
+  assert.equal(act(E.cardInput(eight, '3').card, 'a feeling of home').choice, 'None of them')
+  assert.match(E.rulingNote({ step: 's', lines: ['design.sketch.answered'], text: 'the timer bar should be red', card: true, choice: 'Something to add' }), /through the choice "Something to add"/)
+})

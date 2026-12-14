@@ -53,8 +53,11 @@ test('cardInput: 0 skips; a typing choice\'s number alone only points the hint; 
   const p = E.cardInput(card(['t.idea']), '2')
   assert.deepEqual(p.act, { type: 'point', k: 1 })
   assert.equal(E.cardPlaceholder(p.card), 'Paste links (Alt+V): Drive, GitHub, or a folder')
+  // (F247 review fix 1: "1 a game about…" reads two ways — choice 1 plus words, or their words — so Claude rules it; his
+  // text stays whole. "1: a game…" names the choice clearly: the words are the answer, through it.)
   const w = E.cardInput(card(['t.idea']), '1 a game about cats who run a bakery')
-  assert.deepEqual(w.act, { type: 'typed', i: 0, line: 't.idea', text: 'a game about cats who run a bakery' })
+  assert.deepEqual(w.act, { type: 'typed', i: 0, line: 't.idea', text: '1 a game about cats who run a bakery', choice: 'Tell me about it', numbered: { k: 0, labels: ['Tell me about it'], typing: true, more: 'a game about cats who run a bakery' } })
+  assert.deepEqual(E.cardInput(card(['t.idea']), '1: a game about cats who run a bakery').act, { type: 'typed', i: 0, line: 't.idea', text: 'a game about cats who run a bakery', choice: 'Tell me about it' })
   assert.equal(w.card.mode, 'reading')
   assert.equal(E.cardPlaceholder(w.card), 'Claude is reading your answer…')
 })
@@ -63,9 +66,11 @@ test('cardInput: a whole answer is picked in its own words; "2 but only on weeke
   const a = E.cardInput(card(['t.idea']), '3')
   assert.deepEqual(a.act, { type: 'pick', i: 0, line: 't.idea', answer: { kind: 'pick', labels: ['Not sure yet'] } })
   assert.equal(a.card.mode, 'done')
-  const b = E.cardInput(card(['t.material']), '2 but there is a GitHub repo later')
+  const b = E.cardInput(card(['t.material']), '2, but there is a GitHub repo later')
   assert.deepEqual(b.act.answer, { kind: 'pick', labels: ['Never mind'], more: 'but there is a GitHub repo later' })
   assert.equal(E.cardShown(b.act.answer), 'Never mind — but there is a GitHub repo later')
+  // (F247 review fix 1: with a plain space, on a card that has a typing choice, Claude rules which it is)
+  assert.equal(E.cardInput(card(['t.material']), '2 but there is a GitHub repo later').act.numbered.labels[0], 'Never mind')
 })
 
 test('cardInput: "1 3" on a pick-any card picks both; 10+ on an [each] card; a number that is no choice is their words', () => {
@@ -75,7 +80,7 @@ test('cardInput: "1 3" on a pick-any card picks both; 10+ on an [each] card; a n
   const s = E.cardInput(card(['t.styles'], { styles }), '11')
   assert.deepEqual(s.act.answer, { kind: 'pick', labels: ['Style 11'] })
   const n = E.cardInput(card(['t.idea']), '4 players, co-op')
-  assert.deepEqual(n.act, { type: 'typed', i: 0, line: 't.idea', text: '4 players, co-op' })
+  assert.deepEqual(n.act, { type: 'typed', i: 0, line: 't.idea', text: '4 players, co-op', choice: 'Tell me about it' })
   // (a closed card has no typing: plain chat beside it, the card stays)
   assert.equal(E.cardInput(card(['t.where']), 'what do you mean?').act.type, 'chat')
 })
@@ -104,7 +109,7 @@ test('a group: one card, each answer moves to the next; then the summary, "chang
 
 test('the journal keeps "q"="label" (deliver.mjs boxPick reads it); his added words go apart, in "more"', () => {
   const c = card(['t.material'])
-  const { act } = E.cardInput(c, '2 but later maybe')
+  const { act } = E.cardInput(c, '2 — but later maybe')
   const text = E.cardAnswerText(c.lines[0], act.answer)
   assert.equal(text, `"**Your Material**${NL}Anything you already have."="Never mind"`)
   // the reader's own match (deliver.mjs boxPick): the question as handed out, then the label and its closing quote

@@ -1301,17 +1301,28 @@ export function rulingHold(state, tool, input = {}) {
 export function rulingNote(reply) {
   const words = String(reply && reply.text || '')
   const links = reply && reply.lines && reply.lines.includes(LINKS_LINE)
-  return `BMUZ engine: the creative answered ${reply.lines.map(l => `"${l}"`).join(', ')} in their own words: "${plainWords(words).slice(0, 200)}${plainWords(words).length > 200 ? '…' : ''}". Nothing is stored yet. Judge it before anything else, then call ${SAY_TOOL} with {"ruling": …}: "answer" (it answers the question), "correction" (it corrects what you showed), or "asked back" (a question back, "I don't understand", "what am I answering?": it answers nothing). Asked back: nothing is stored as their answer and the step stays open; ${reply.card ? 'BMUZ\'s card stays up on that question, in the script\'s words: answer them in your own words, short, showing the thing it is about, and end your turn (never restate the card\'s question or choices)' : 'reply in your own words, short, showing the thing it is about, and end your turn: the question stays open and their next message is the answer'}.${links ? ' (This is the ask for links: an answer\'s links and paths are their material, one item each; "never mind" means none.)' : ''}`
+  // (review fix 4: the card's typing choice their words came in through; review fix 1: a number + words reads two ways)
+  const through = reply && reply.choice ? ` (through the choice "${reply.choice}")` : ''
+  const nb = reply && reply.numbered
+  const two = nb ? ` It starts with a number, so it reads two ways: choice ${nb.k + 1} "${nb.labels.join(', ')}" plus their words "${plainWords(nb.more).slice(0, 120)}", or their own words "${plainWords(words).slice(0, 120)}" (the number is part of what they mean). With "answer" or "correction", say which with "reading": "choice" or "own" in the same call; when you can't tell, rule it "asked back" and ask them.` : ''
+  return `BMUZ engine: the creative answered ${reply.lines.map(l => `"${l}"`).join(', ')} in their own words${through}: "${plainWords(words).slice(0, 200)}${plainWords(words).length > 200 ? '…' : ''}". Nothing is stored yet.${two} Judge it before anything else, then call ${SAY_TOOL} with {"ruling": …}: "answer" (it answers the question), "correction" (it corrects what you showed), or "asked back" (a question back, "I don't understand", "what am I answering?": it answers nothing). Asked back: nothing is stored as their answer and the step stays open; ${reply.card ? 'BMUZ\'s card stays up on that question, in the script\'s words: answer them in your own words, short, showing the thing it is about, and end your turn (never restate the card\'s question or choices)' : 'reply in your own words, short, showing the thing it is about, and end your turn: the question stays open and their next message is the answer'}.${links ? ' (This is the ask for links: an answer\'s links and paths are their material, one item each; "never mind" means none.)' : ''}`
 }
 
 // The ruling applied: the lines answered (stored by the caller, in the journal) and the lines asked back (nothing
 // stored; a box line may then be reworded; a free question or a wait is open again). Returns { state, answered,
 // askedBack: [{ line, words }] }.
-export function applyRuling(state, ruling) {
+export const READINGS = ['choice', 'own']
+export function applyRuling(state, ruling, reading) {
   const reply = state && state.reply
   const read = readRuling(reply, ruling)
   if (read.why) return { state, answered: [], askedBack: [], why: read.why }
   const answered = reply.lines.filter(l => read.byLine[l] !== ASKED_BACK)
+  // (review fix 1: a number + words reads two ways; an answer says which)
+  const how = String(reading ?? '').trim().toLowerCase()
+  if (reply.numbered && answered.length && !READINGS.includes(how)) {
+    const nb = reply.numbered
+    return { state, answered: [], askedBack: [], why: `BMUZ engine: their words start with a number, so say which reading you rule with "reading" in the same call: "choice" (choice ${nb.k + 1} "${nb.labels.join(', ')}" plus "${plainWords(nb.more).slice(0, 80)}") or "own" (their own words, the number part of them). Can't tell? Rule it "asked back" and ask them.` }
+  }
   const back = reply.lines.filter(l => read.byLine[l] === ASKED_BACK)
   const wordsOf = line => {
     const r = (reply.replies || []).find(x => x.line === line)
@@ -1337,7 +1348,7 @@ export function applyRuling(state, ruling) {
   }
   const next = { ...state, reply: null, askedBack: items.length ? { step: reply.step, items } : null }
   if (back.length && !boxLine && reply.ask && !reply.card) next.ask = reply.ask
-  return { state: next, answered, answeredBoxes, askedBack: back.map(line => ({ line, words: wordsOf(line) })), byLine: read.byLine }
+  return { state: next, answered, answeredBoxes, askedBack: back.map(line => ({ line, words: wordsOf(line) })), byLine: read.byLine, ...(reply.numbered && answered.length ? { reading: how } : {}) }
 }
 
 // (F245 fix 2) What a box is about, as a key: its question in the script's words with its slots filled, without what
@@ -2192,26 +2203,47 @@ export function cardInput(card, text) {
   const i = card.i
   const line = card.lines[i]
   if (t === '0') return { card: cardAnswer(card, i, { kind: 'skip' }), act: { type: 'skip', i, line: line.id } }
-  const nums = line.many ? t.match(/^(\d{1,2}(?:\s*[,\s]\s*\d{1,2})*)(?:[\s,.:)–—-]+(\D[\s\S]*))?$/) : t.match(/^(\d{1,2})(?:[\s,.:)–—-]+([\s\S]+))?$/)
-  if (nums) {
-    const ks = nums[1].split(/[\s,]+/).filter(Boolean).map(n => Number(n) - 1)
-    const more = String(nums[2] ?? '').trim()
-    const chosen = ks.map(k => line.choices[k])
-    if (chosen.length && chosen.every(Boolean)) {
-      // a way to answer by typing: its number alone points the chat box's hint at it; with words, the words are the answer
-      if (chosen.length === 1 && chosen[0].hint !== undefined) {
-        if (!more) return { card: { ...card, pointed: ks[0] }, act: { type: 'point', k: ks[0] } }
-        return { card: { ...card, mode: 'reading' }, act: { type: 'typed', i, line: line.id, text: more } }
-      }
-      if (chosen.every(c => c.hint === undefined)) {
-        const answer = { kind: 'pick', labels: chosen.map(c => c.label), ...(more ? { more } : {}) }
-        return { card: cardAnswer(card, i, answer), act: { type: 'pick', i, line: line.id, answer } }
-      }
-    }
-    // (a number that is no choice — "3 players" on a two-choice card — is their words)
+  // (review fix 4: their words go in through the typing choice pointed at — the first, from the start — and say which)
+  const k0 = card.pointed !== null && card.pointed !== undefined ? card.pointed : firstTyping(line)
+  const pointedLabel = k0 !== null && line.choices[k0] && line.choices[k0].hint !== undefined ? line.choices[k0].label : null
+  const own = extra => (line.pickOnly ? { card, act: { type: 'chat' } } : { card: { ...card, mode: 'reading' }, act: { type: 'typed', i, line: line.id, text: t, ...(pointedLabel ? { choice: pointedLabel } : {}), ...extra } })
+  const hasTyping = line.choices.some(c => c.hint !== undefined)
+  // (Claude's own question — one typing choice, nothing else — takes every message as its answer: "1" is one player)
+  if (hasTyping && line.choices.length === 1) return own()
+  const read = readNumber(t, !!line.many)
+  if (!read) return own()
+  const chosen = read.ks.map(k => line.choices[k])
+  // (a number that is no choice — "3 players" on a two-choice card — is their words)
+  if (!chosen.length || !chosen.every(Boolean)) return own()
+  const typing = chosen.length === 1 && chosen[0].hint !== undefined
+  if (!typing && !chosen.every(c => c.hint === undefined)) return own()
+  const pick = more => {
+    const answer = { kind: 'pick', labels: chosen.map(c => c.label), ...(more ? { more } : {}) }
+    return { card: cardAnswer(card, i, answer), act: { type: 'pick', i, line: line.id, answer } }
   }
-  if (line.pickOnly) return { card, act: { type: 'chat' } }
-  return { card: { ...card, mode: 'reading' }, act: { type: 'typed', i, line: line.id, text: t } }
+  if (read.how === 'bare') return typing ? { card: { ...card, pointed: read.ks[0] }, act: { type: 'point', k: read.ks[0] } } : pick('')
+  if (read.how === 'clear') return typing ? { card: { ...card, mode: 'reading' }, act: { type: 'typed', i, line: line.id, text: read.more, choice: chosen[0].label } } : pick(read.more)
+  // A number + plain words: "2 players race a rising tide" is choice 2 with words, or their own words. With a way to answer
+  // by typing on the card, Claude rules which (F245), both readings named; on a pick-only card it is the pick.
+  if (!hasTyping) return pick(read.more)
+  return own({ numbered: { k: read.ks[0], labels: chosen.map(c => c.label), typing, more: read.more } })
+}
+// F247 review fix 1: a leading number, read. Returns null (no number answer: "2-player", "1st", "3d", "2026", a list
+// typed one per line, "2, 3" on a single-choice card) or { ks, how, more }: how is "bare" (the numbers alone), "clear"
+// (a separator — ":" ")" "," "—" "–" — then words) or "plain" (a space, or "2." as on a numbered answer, then words).
+const NUM_LIST = /^\s*\d{1,2}[.)]\s/
+export function readNumber(text, many = false) {
+  const t = String(text ?? '').trim()
+  if (t.split('\n').filter(l => NUM_LIST.test(l)).length >= 2) return null
+  const nums = many ? '(\\d{1,2}(?:(?:\\s*,\\s*|\\s+)\\d{1,2})*)' : '(\\d{1,2})'
+  const ks = s => s.split(/[\s,]+/).filter(Boolean).map(n => Number(n) - 1)
+  let m = t.match(new RegExp(`^${nums}$`))
+  if (m) return { ks: ks(m[1]), how: 'bare', more: '' }
+  m = t.match(new RegExp(`^${nums}\\s*(?::|\\)|,|—|–)\\s*(?!\\d)(\\S[\\s\\S]*)$`))
+  if (m) return { ks: ks(m[1]), how: 'clear', more: m[2].trim() }
+  m = t.match(new RegExp(`^${nums}\\.?\\s+(?!\\d)(\\S[\\s\\S]*)$`))
+  if (m) return { ks: ks(m[1]), how: 'plain', more: m[2].trim() }
+  return null
 }
 
 // What an answer reads as: the picked labels (+ " — his words"), the typed words, or the skip.

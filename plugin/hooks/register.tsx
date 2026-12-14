@@ -233,7 +233,8 @@ async function cardTyped($: any, e: any, next: any, held: any, text: string): Pr
   // marked "reading"; their message reaches Claude as it is (their receipt for free).
   if (act.type === 'typed') {
     ctx.state = { ...ctx.state, card }
-    const note = await holdReply($, { step: held.step, lines: [act.line], via: 'card', text: act.text, card: true, ask: { step: held.step, line: act.line, text: line.question, card: true } })
+    // (review fixes 1 and 4: the typing choice their words came in through, and a leading number's two readings)
+    const note = await holdReply($, { step: held.step, lines: [act.line], via: 'card', text: act.text, card: true, ask: { step: held.step, line: act.line, text: line.question, card: true }, ...(act.choice ? { choice: act.choice } : {}), ...(act.numbered ? { numbered: act.numbered } : {}) })
     return add([note, ...stepInHints(act.text)], act.text !== text ? { text: act.text } : {})
   }
   if (act.type === 'submit') {
@@ -266,6 +267,27 @@ async function gateCard($: any, add: any, drop: any, held: any, card: any, act: 
     return null
   }
   if (act.type === 'skip') return drop('This one needs your answer: pick a choice, type what to change, or close the card.')
+  // (review fix 1 + minor: a number + words at a gate — no ruling here. The approve choice with words is never a silent
+  // approve: an ok ("2 great") approves, anything else ("2 but fix the colours first") keeps the gate open for Claude to
+  // ask. Any other choice's number sends the words after it back as what to change.)
+  const picked = act.type === 'pick' ? { label: act.answer.labels[0], more: act.answer.more || '' } : act.numbered ? { label: act.numbered.labels[0], more: act.numbered.more } : null
+  if (picked && picked.more && picked.label === step.approve) {
+    const g = E.gateTyped(picked.more, [])
+    if (!(g && g.ack)) {
+      await journal($, { ev: 'gate.unclear', step: step.id, typed: String(act.text ?? `${picked.label} ${picked.more}`).slice(0, 200) })
+      pending = 'resume'
+      ctx.state = { ...ctx.state, card: { ...held, mode: 'asking' } }
+      await save($)
+      return add([`BMUZ engine: the creative picked "${picked.label}" at the gate "${step.id}" but added words: "${picked.more.slice(0, 160)}" — maybe a change to make first, so it is NOT approved yet. Ask them in one short line (no tools: the gate is still open): approve it as it is, or go back with that change; they answer in BMUZ's card, which stays up. Then end your turn.`])
+    }
+    act = { type: 'pick', answer: { kind: 'pick', labels: [picked.label], more: picked.more } }
+  } else if (act.type === 'typed' && act.numbered && step.backTo) {
+    const out = await gateTypedAnswer($, step, { words: act.numbered.more, typed: act.text })
+    if (out.how === 'back') {
+      pending = 'advance'
+      return add([`BMUZ engine: the gate "${step.id}" is not approved ("${act.numbered.labels[0]}"): their words after the number go back to the step "${step.backTo}" as what to change, and it runs again. Reply with one short line, no tools; the engine starts it itself.`])
+    }
+  }
   if (act.type === 'pick') {
     const option = act.answer.labels[0]
     await applyGate($, step, option)
@@ -978,8 +1000,8 @@ async function registerAll($: any) {
   })
   await $.tool.register({
     name: 'say',
-    description: 'BMUZ engine: say one of the current step\'s script lines (or several at once), word for word. Give its id ("line") and the game-specific parts ("slots"; a list of slot sets with one box line = one card asking it for each). Returns the exact words ("say") or that BMUZ\'s card is up ("card"), and what to do next ("then"). "ask" (F247): a question the script doesn\'t have, as BMUZ\'s card — [{"question", "header", "hint"}], 1 to 3. "ruling" (F245): how you read the creative\'s reply in their own words, before anything is stored — "answer", "correction" or "asked back" (or {"<line>": ruling} per line).',
-    inputSchema: { type: 'object', properties: { line: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, slots: { anyOf: [{ type: 'object' }, { type: 'array', items: { type: 'object' } }] }, ask: { type: 'array', items: { type: 'object', properties: { question: { type: 'string' }, header: { type: 'string' }, hint: { type: 'string' } } } }, ruling: { anyOf: [{ type: 'string', enum: ['answer', 'correction', 'asked back'] }, { type: 'object' }] } } },
+    description: 'BMUZ engine: say one of the current step\'s script lines (or several at once), word for word. Give its id ("line") and the game-specific parts ("slots"; a list of slot sets with one box line = one card asking it for each). Returns the exact words ("say") or that BMUZ\'s card is up ("card"), and what to do next ("then"). "ask" (F247): a question the script doesn\'t have, as BMUZ\'s card — [{"question", "header", "hint"}], 1 to 3. "ruling" (F245): how you read the creative\'s reply in their own words, before anything is stored — "answer", "correction" or "asked back" (or {"<line>": ruling} per line). "reading" (with "answer" or "correction", when the engine says their words start with a number): "choice" (the choice that number names, plus the words after it) or "own" (their own words, the number part of them).',
+    inputSchema: { type: 'object', properties: { line: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] }, slots: { anyOf: [{ type: 'object' }, { type: 'array', items: { type: 'object' } }] }, ask: { type: 'array', items: { type: 'object', properties: { question: { type: 'string' }, header: { type: 'string' }, hint: { type: 'string' } } } }, ruling: { anyOf: [{ type: 'string', enum: ['answer', 'correction', 'asked back'] }, { type: 'object' }] }, reading: { type: 'string', enum: ['choice', 'own'] } } },
     isDeferred: false,
   })
   await $.tool.register({
@@ -2153,10 +2175,20 @@ async function flowFinished($: any, n: any) {
 // journaled as "reply" (their words, kept), never as "answer" until Claude rules it one. Returns the note for Claude.
 async function holdReply($: any, reply: any) {
   ctx.state = { ...ctx.state, reply }
-  await journal($, { ev: 'reply', step: reply.step, ...(reply.ask ? { line: reply.lines[0] } : { lines: reply.lines }), via: reply.via, text: String(reply.text).slice(0, 6000) })
+  await journal($, { ev: 'reply', step: reply.step, ...(reply.ask ? { line: reply.lines[0] } : { lines: reply.lines }), via: reply.via, text: String(reply.text).slice(0, 6000), ...(reply.choice ? { choice: reply.choice } : {}), ...(reply.numbered ? { numbered: reply.numbered } : {}) })
   await save($)
   rulingNudges = { key: '', n: 0 }
   return E.rulingNote(reply)
+}
+
+// (review fix 1) What a ruled reply stores: their words untouched, or — ruled "reading": "choice" — the choice its number
+// named, with the words after the number (a typing choice: those words, through it; a whole answer: the pick + "more").
+// (review fix 4) choice: the card's typing choice the words came in through.
+function ruledAnswer(reply: any, reading: string | undefined) {
+  const nb = reply.numbered && reading === 'choice' ? reply.numbered : null
+  if (nb && !nb.typing) return { answer: { kind: 'pick', labels: nb.labels, ...(nb.more ? { more: nb.more } : {}) }, choice: undefined }
+  if (nb) return { answer: { kind: 'typed', text: String(nb.more) }, choice: nb.labels[0] }
+  return { answer: { kind: 'typed', text: String(reply.text) }, choice: reply.choice }
 }
 
 // The ruling applied (out = E.applyRuling's): what is answered is stored now exactly as an answer always was (the
@@ -2166,24 +2198,30 @@ async function recordRuling($: any, step: any, reply: any, out: any) {
   ctx.state = out.state
   const by = out.byLine
   const notes: string[] = []
+  // (review fix 2: the card the words were typed at, whatever its mode — closed while Claude read them, it still takes
+  // the ruled answer and stays closed, its answers kept; never asked again after "bmuz go". A step-in's card may have
+  // gone over it meanwhile: the answer lands on the card under it.)
+  const top = reply.card ? ctx.state.card : null
+  const under = top && top.kind === 'stepin' && top.under ? top.under : null
+  const c = under || top
+  const onCard = !!(c && c.kind === 'step' && c.step === reply.step && c.lines[c.i] && c.lines[c.i].id === reply.lines[0] && !c.answers[c.i])
+  const { answer, choice } = ruledAnswer(reply, out.reading)
+  const shown = E.cardShown(answer)
   if (out.answered.length) {
     const ruling = out.answered.map((l: string) => by[l]).includes('correction') ? 'correction' : 'answer'
-    await journal($, { ev: 'answer', step: reply.step, line: reply.lines[0], via: reply.via, text: reply.text, ruling })
-    notes.push(E.answerNote(reply.ask, reply.text))
+    const read = out.reading ? { reading: out.reading } : {}
+    // (a choice of the script's own, its number ruled: stored the way a pick is, "q"="label" + their words in "more")
+    if (answer.kind === 'pick' && onCard) await journal($, { ev: 'answer', step: reply.step, line: reply.lines[0], via: reply.via, ruling: 'option', text: E.cardAnswerText(c.lines[c.i], answer), ...(answer.more ? { more: answer.more } : {}), ruled: ruling, ...read })
+    else await journal($, { ev: 'answer', step: reply.step, line: reply.lines[0], via: reply.via, text: shown, ruling, ...(choice ? { choice } : {}), ...read })
+    notes.push(E.answerNote(reply.ask, shown))
   }
   for (const b of out.askedBack) await journal($, { ev: 'box.askedBack', step: reply.step, line: b.line, via: reply.via, words: b.words })
   // F247: a typed answer in the card: answered, the card moves on; asked back, it stays on that question (no reword:
   // Claude answers them in the chat, the card keeps the script's words)
   if (reply.card) {
-    // (review fix 2: the card the words were typed at, whatever its mode — closed while Claude read them, it still takes
-    // the ruled answer and stays closed, its answers kept; never asked again after "bmuz go". A step-in's card may have
-    // gone over it meanwhile: the answer lands on the card under it.)
-    const top = ctx.state.card
-    const under = top && top.kind === 'stepin' && top.under ? top.under : null
-    const c = under || top
-    if (c && c.kind === 'step' && c.step === reply.step && c.lines[c.i] && c.lines[c.i].id === reply.lines[0] && !c.answers[c.i]) {
+    if (onCard) {
       const closed = c.mode === 'closed'
-      const moved = out.answered.length ? E.cardAnswer(c, c.i, { kind: 'typed', text: String(reply.text) }) : { ...c, mode: 'asking' }
+      const moved = out.answered.length ? E.cardAnswer(c, c.i, answer) : { ...c, mode: 'asking' }
       const done = closed && moved.mode !== 'done' ? { ...moved, mode: 'closed' } : moved
       const card = under ? (done.mode === 'done' ? (({ under: _u, ...rest }: any) => rest)(top) : { ...top, under: done }) : done
       ctx.state = { ...ctx.state, card, ...(out.answered.length ? { lastBox: { step: reply.step, line: reply.lines[0], slots: (c.lines[c.i] && c.lines[c.i].slots) || {} } } : {}) }
@@ -2193,7 +2231,7 @@ async function recordRuling($: any, step: any, reply: any, out: any) {
         ? 'BMUZ engine: asked back — nothing is stored as their answer. BMUZ\'s card is closed (the creative closed it; "bmuz go" brings it back): answer them in your own words, short, and end your turn.'
         : 'BMUZ engine: stored. BMUZ\'s card is closed (the creative closed it, and its answers are kept; "bmuz go" brings it back): reply in one short line and end your turn.')
       else if (out.askedBack.length) notes.push('BMUZ engine: asked back — nothing is stored as their answer, and BMUZ\'s card stays up on that question. Rethink what you asked: answer them in your own words, short, showing the thing it is about (no question box, no list of choices), and end your turn; their next message in the chat box is the answer.')
-      else if (done.mode === 'done') notes.push(E.answerNote(reply.ask, String(reply.text)))
+      else if (done.mode === 'done') notes.push(answer.kind === 'pick' ? E.cardNote(c, c.lines[c.i], answer, 'Use it, then carry on with the step.') : E.answerNote(reply.ask, shown))
       else if (done.mode === 'review') notes.push('BMUZ engine: stored. BMUZ\'s card now shows all their answers for "Submit answers": write nothing else and end your turn.')
       else notes.push(`BMUZ engine: stored. BMUZ's card asks its next question itself ("${done.lines[done.i].header}"): write nothing else and end your turn.`)
     }
@@ -2222,7 +2260,7 @@ async function sayTool($: any, e: any) {
   // F245: the ruling on the creative's reply comes first; a "line" in the same call is said after it
   if (e.ruling !== undefined) {
     const reply = ctx.state.reply && ctx.state.reply.step === step.id ? ctx.state.reply : null
-    const out = E.applyRuling({ ...ctx.state, reply }, e.ruling)
+    const out = E.applyRuling({ ...ctx.state, reply }, e.ruling, e.reading)
     if (out.why) return deny(out.why)
     const ruled = await recordRuling($, step, reply, out)
     if (e.line === undefined && e.ask === undefined && e.wait !== true) return { result: JSON.stringify(ruled) }
