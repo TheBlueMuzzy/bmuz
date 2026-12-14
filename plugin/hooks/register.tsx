@@ -208,6 +208,15 @@ async function cardTyped($: any, e: any, next: any, held: any, text: string): Pr
     // (a step's or a gate's card is kept for "bmuz go"; a step-in's and the next-stage offer's simply go)
     ctx.state = { ...ctx.state, card: held.kind === 'step' || held.kind === 'gate' ? card : held.under || null }
     await journal($, { ev: 'card.closed', step: held.step, kind: held.kind, left: E.cardLeft(held) })
+    // (review minor: the research's "Does it change anything?" closed is answered with nothing: noted for its step,
+    // unanswered, so their next message is never taken as its answer)
+    if (held.stepin === 'research.found' && research.now && research.now.status === 'asked') {
+      const rn = research.now
+      research.notes.push({ pipeline: rn.pipeline, step: rn.step, question: rn.question, out: rn.out, found: rn.found || [], answer: '' })
+      research.now = null
+      await saveResearch($)
+      await journal($, { ev: 'research.closed', question: rn.question })
+    }
     return drop(held.kind === 'step' || held.kind === 'gate' ? 'Card closed. Nothing was sent; your answers are kept. "bmuz go" brings it back.' : 'Card closed. Nothing was sent.')
   }
   if (act.type === 'point') {

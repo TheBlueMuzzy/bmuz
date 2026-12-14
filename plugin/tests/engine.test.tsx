@@ -4762,3 +4762,13 @@ test('F247 review minor: at a gate, the approve choice with words ("2 but fix th
   await $.prompt.submit({ text: '2 great' } as any)
   expect(js().some((j: any) => j.ev === 'step.done' && j.step === 'lock')).toBe(true)
 })
+
+test('F247 review minor: closing the research\'s card sends nothing — the research is noted unanswered, and the next message is never taken as its answer', async ($, on) => {
+  const { w, prompts } = await foundBack($, on)
+  expect((await $.prompt.submit({ text: 'close' } as any) as any)?.drop).toMatch(/Card closed/)
+  expect(researchFile(w)).toMatchObject({ now: null, notes: [{ question: RQ, answer: '' }] })
+  expect(events(w).find((j: any) => j.ev === 'research.closed')).toMatchObject({ question: RQ })
+  await $.prompt.submit({ text: 'what does the next step do?' } as any)
+  expect(prompts[prompts.length - 1]).not.toMatch(/the creative's answer to the research's "Does it change anything\?"/)
+  expect(researchFile(w).notes).toHaveLength(1)
+})
