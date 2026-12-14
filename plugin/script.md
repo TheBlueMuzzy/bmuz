@@ -7,18 +7,23 @@ fixed part of the script with this file.
 
 How an entry reads:
 - `## <id> · <kind>`: say (BMUZ says it), free (a question answered by the creative's next chat message), box (a
-  question box). `· added` marks a line that isn't in the approved script yet (an Ask Muzzy line says why).
+  question, asked in BMUZ's own card above the chat box: F247). `· added` marks a line that isn't in the approved
+  script yet (an Ask Muzzy line says why).
 - `{slot}` is filled from the game so far; a list fills as "· " lines, `{slot#}` as "1. " lines. `[[ … ]]` is said
   only when every slot inside it is filled. Numbered questions the material already answered can be left out
   (the rest are renumbered).
-- A box: `? the question`, `header:` (the short chip, 12 characters at most), `many: yes` for "pick any", then one
-  option per `- ` line, `label — description`. `[if slot]` shows an option only when the slot is filled;
-  `[each slot]` makes one option per item of a list (`{.}` is the item, `{field}` a field of it).
+- A box (a card, F247 — the full format and its check: docs/card-format.md): `? the question`, `header:` (the
+  card's name in its step row, 24 characters at most), `many: yes` for "pick any", then one choice per `- ` line.
+  A choice is one of two things, never a step: a way to answer by typing, `label — hint: what the chat box asks
+  for` (its number only points the hint at it; the first is pointed at when the card opens), or a whole answer,
+  `label — description` (number + Enter answers with the label). Every card has a `hint:` choice, or says
+  `pick: only` when its choices are the only answers. `why:` is what "What's this for?" says. `[if slot]` shows a
+  choice only when the slot is filled; `[each slot]` makes one choice per item of a list (`{.}` is the item,
+  `{field}` a field of it).
 - (F235) `{example}` in a question: one or two short examples from THIS game, said right above where they type; the
   engine refuses the line without one. A list slot is given as a list (bullet points), never a run of semicolons.
 - (F245, B014) `show: {slot}` in a box: what a check box checks, shown inside the box (above the question when written
-  before the `?` line, below it when after). The engine refuses the box without it, and keeps it when the box is
-  asked again in Claude's own words after the creative asked back.
+  before the `?` line, below it when after). The engine refuses the box without it.
 
 # Stage 1 · Ideate
 
@@ -704,7 +709,7 @@ show: {order}
 ? Work in this order?
 header: Order
 - Yes, this order
-- Change it — next, tell me what
+- Change it — hint: Type what to change
 
 ## design.order.changed · say · added
 New order of work: {order}. It's saved in .planning/design/ORDER.md, with why.
@@ -725,7 +730,7 @@ show: {order}
 ? Build them in this order?
 header: Order
 - Yes, build them
-- Change the order or the tests — next, tell me what
+- Change the order or the tests — hint: Type what to change
 
 ## design.sketch.played · say · added
 done: **{name}** is ready. It answers: {question}
@@ -742,16 +747,16 @@ Got your {sketch} values: {values}
 ? Did {sketch} answer its question?
 header: Answered?
 - Yes, keep these values
-- Partly — next, tell me what's off
+- Partly — hint: Type what's off
 - No, it didn't answer it
-- Something to add — next, type it
+- Something to add — hint: Type your note
 
 ## design.sketch.missed · box · added
 ? {sketch} missed the mark. What next?
 header: Missed
 - Rework it — I'll say how I'd rebuild it first, from the GDD and your notes
 - Move on — no values needed; it goes back to Open Questions
-- Something to add — next, type it
+- Something to add — hint: Type your note
 
 ## design.sketch.rework · say · added
 Here's how I'd rebuild {sketch}, from the GDD and what you said:
@@ -761,7 +766,7 @@ Here's how I'd rebuild {sketch}, from the GDD and what you said:
 ? Rebuild {sketch} this way?
 header: Rebuild
 - Yes, rebuild it
-- Change it — next, tell me what
+- Change it — hint: Type what to change
 - Move on — no rebuild; it goes back to Open Questions
 
 ## design.sketch.sim · say
@@ -779,6 +784,7 @@ Overview · Components · How to Win · Setup · Gameplay (the Flow, then each a
 ## design.rulebook.research · box
 ? Before we start, want me to read the rulebooks of the closest games, for how they explain similar rules?
 header: Research
+pick: only
 - Yes, research first (Recommended) — about 5 minutes, sources on your project page
 - No, start now
 
@@ -786,6 +792,7 @@ header: Research
 ? We start with the heart: the Flow. Your core loop was: **{loop}**.
 Walk me through one turn, step by step, as if you were teaching a friend at the table.
 header: The Flow
+- Walk me through it — hint: Type one turn, step by step
 - Show me your take — a turn, step by step, from the loop
 - From my rules — read the turn from the rules I shared
 
@@ -799,17 +806,19 @@ show: {flow#}
 ? Is that how a turn goes?
 header: The Flow
 - Yes
-- Change something — next, tell me what
+- Change something — hint: Type what to change
 
 ## design.rulebook.win · box · added
 ? How do you win, and how does a game end?[[ For example: {example}.]]
 header: Winning
+- Tell me — hint: Type how you win, and how a game ends
 - Show me your take — from the rules so far
 - Not decided yet — leave it open for a sketch
 
 ## design.rulebook.setup · box · added
 ? How is the game set up, before the first turn?[[ For example: {example}.]]
 header: Setup
+- Tell me — hint: Type how the game is set up
 - Show me your take — from the rules so far
 - Not decided yet — leave it open for a sketch
 
@@ -817,29 +826,33 @@ header: Setup
 ? What are all the pieces? Here's what I have so far: {pieces}. Anything missing?
 header: Pieces
 - That's all — nothing is missing
-- Some are missing — next, tell me which
+- Some are missing — hint: Type the missing pieces
 
 ## design.rulebook.action · box · added
 ? For {action}: what exactly happens, and what can't you do?[[ For example: {example}.]]
 header: The action
+- Tell me — hint: Type what happens, and what you can't do
 - Show me your take — from the rules so far
 - Not decided yet — leave it open for a sketch
 
 ## design.rulebook.edge · box · added
 ? What happens when {edge}?[[ For example: {example}.]]
 header: Edge case
+- Tell me — hint: Type what happens then
 - Show me your take — what most games do here
 - Not decided yet — leave it open for a sketch
 
 ## design.rulebook.secret · box · added
 ? What's secret, from whom, and until when?
 header: Secrets
+- Tell me — hint: Type what's secret, from whom, and until when
 - Nothing is secret — everyone sees everything
 - Show me your take — from the rules so far
 
 ## design.rulebook.names · box · added
 ? What do players call each thing and each action? I'll keep one name per thing, everywhere.
 header: Names
+- Tell me — hint: Type the names players use, for each thing and action
 - Show me your take — one name per thing, from what we've said
 - Keep the rules' words — the names my rules already use
 
@@ -848,7 +861,7 @@ header: Names
 show: {lines}
 header: Rulebook
 - Yes
-- Change something — next, tell me what
+- Change something — hint: Type what to change
 
 ## design.rulebook.done · say
 First pass done. {tbd} rules are marked TBD and {ab} is a Rule A / Rule B to test. I've added a first Development Log entry:
@@ -863,19 +876,20 @@ Every card, unit, ability, level and number, in tables: the second document besi
 ? From the rulebook, the game has these kinds of things: {kinds}. Anything missing?
 header: Kinds
 - That's all — nothing is missing
-- Some are missing — next, tell me which
+- Some are missing — hint: Type the missing kinds of things
 
 ## design.content.columns · box · added
 ? For {kind}, here are the columns I'd use: {columns}. Change any, then tell me the ones you already have in mind, even rough.
 header: Columns
 - These are fine — fill them in for me to check
-- Change some — next, tell me which
+- Change some — hint: Type the columns to change, and any you have in mind
 
 ## design.content.balance · box · added
 ? I've worked out a balance value for each row, from {basis}. These stand out:
 {standouts}
 Want me to suggest fixes, or would you rather adjust them yourself?
 header: Balance
+pick: only
 - Suggest fixes — show me what you'd change
 - I adjust them — in the content tables myself
 
@@ -891,12 +905,14 @@ What changes during a game and between games, and how fast. This is what keeps t
 3. If there's a longer journey (levels, unlocks, ranks): how long is it, and does each step bring something new?
 4. What decides when a player moves up?
 header: Over time
+- Answer them — hint: Type your answers to any of the four, in one message
 - Show me your take — from the rules and the loop
 - Nothing changes — every game is the same, and that's the point
 
 ## design.time.trap · box · added
 ? I checked for the common traps. {trap} Want to keep that, or soften it?
 header: The trap
+pick: only
 - Soften it — show me how
 - Keep it — it's part of the game
 
@@ -919,6 +935,7 @@ New risks: {risks}. New sketches, added as round 2: {sketches}.
 show: {pitch}
 ? Does the pitch still say it right?
 header: The pitch
+pick: only
 - Yes
 - Rework the pitch — back to The Pitch, then here again
 
@@ -932,6 +949,7 @@ I read how similar games handle this first: {found}.
 ## design.players.ai · box · added
 ? How should the computer opponent play: what does it go for, how does it change by difficulty, and how does it still try to win?
 header: Computer
+- Tell me — hint: Type how it plays, and how it changes by difficulty
 - Show me your take — how it plays, by difficulty
 - Like a good player — it plays to win, as I would
 
@@ -944,14 +962,16 @@ How long is one game? Can it be paused or saved halfway?
 ## design.players.leave · box · added
 ? Online, when someone leaves partway through a game, what should happen?
 header: Leaving
+pick: only
 - The computer plays their seat — the game goes on, and they can rejoin their seat later (BMUZ's usual way)
 - The game waits for them — paused a few minutes, then the computer plays their seat
 - The game ends for everyone — nobody wins that one
 
 ## design.players.long · box · added
 ? **One game**
-How long is one game, roughly? For example: {example}. If it just ends when someone wins, say so.
+How long is one game, roughly? For example: {example}.
 header: One game
+- Tell me — hint: Type how long one game is, roughly
 - It ends when someone wins — no set length
 - Show me your take — from the rules so far
 
@@ -963,6 +983,7 @@ The rest is mine to build, the way every BMUZ game does it, so there's nothing t
 ? Which of these does the game need? (pick any)
 header: Needs
 many: yes
+pick: only
 - Accounts — players sign in
 - Friends or invites
 - Leaderboards
@@ -975,6 +996,7 @@ The style of the game, tested at the size it'll actually be played, before the f
 ## design.look.refs · box · added
 ? Share any pictures or games whose look you love: paste links, or describe them.
 header: References
+- Share them — hint: Paste links (Alt+V), or type the looks you love
 - None yet — show me some to react to
 - In this folder — the pictures I put in this project's folder
 
@@ -984,7 +1006,7 @@ try: {file}
 ? Which look is closest?
 header: The look
 - [each looks] {.}
-- None yet — next, tell me what's missing
+- None yet — hint: Type what's missing
 
 ## design.look.motion · box · added
 ? How do the pieces move: slide, snap, fly, bounce?
@@ -993,10 +1015,12 @@ header: Motion
 - Snap — quick and crisp
 - Bounce — playful, with a little overshoot
 - Show me your take — what fits the look
+- My own way — hint: Type how the pieces move
 
 ## design.look.sound · box · added
 ? What should it sound like? And is a simple placeholder sound good enough for the first playable version? Most games start that way.
 header: Sound
+- Tell me — hint: Type what it should sound like
 - Placeholders are fine — simple sounds for the first version
 - Show me your take — what it should sound like
 
@@ -1008,29 +1032,33 @@ Every screen in the game, and what's on each one.
 ? Here's the screen map: {map}. Anything missing?
 header: Screens
 - That's all — nothing is missing
-- Some are missing — next, tell me which
+- Some are missing — hint: Type the missing screens
 
 ## design.screens.eyes · box · added
 ? During play, where are the player's eyes? What must they see at a glance?
 header: At a glance
+- Tell me — hint: Type what they must see at a glance
 - Show me your take — from the rules so far
 - Not sure yet — the screens sketch shows it
 
 ## design.screens.choose · box · added
 ? What do players choose before a game, and what's a setting they change once?
 header: Choices
+- Tell me — hint: Type what they choose, and the settings they change once
 - Show me your take — from the rules so far
 - Nothing to choose — straight into a game
 
 ## design.screens.end · box · added
 ? At the end of a game, what does the screen show, and what does it celebrate?
 header: Game end
+- Tell me — hint: Type what the end screen shows and celebrates
 - Show me your take — from the feelings we picked
 - Just the winner — and a button to play again
 
 ## design.screens.style · box
 ? Which UI style fits? (all seven shown side by side on your project page)
 header: UI style
+pick: only
 - [each styles] {.}
 
 ## design.screens.teach · say
@@ -1063,7 +1091,7 @@ From here we start building. That's a loop: build a few pieces, you play them, w
 ## design.review.box · box
 ? Ready to build?
 header: Build?
-- Not yet: change something — next, tell me what
+- Not yet: change something — hint: Type what to change
 - Approve: start building
 
 # Stage 4 · Develop
@@ -1097,10 +1125,11 @@ The game needs: {needs}. Most of it I can do myself. These need you to log in: {
 The game needs: {needs}. I can do all of it myself: nothing needs you to log in.
 
 ## develop.setup.step · box · added
-? Step {n} of {total}: {what}. Say "done" when you're in.
+? Step {n} of {total}: {what}.
 header: Setup
 - Done — I'm in
 - Stuck — help me with this step
+- Ask me — hint: Type your question about this step
 
 ## develop.roadmap · say
 **The Roadmap**
@@ -1115,7 +1144,7 @@ We'll look at it together at the start of each milestone, and whenever something
 ## develop.roadmap.box · box
 ? Start with {first}?
 header: Start
-- Change the order first — next, tell me what
+- Change the order first — hint: Type what to change
 - Yes, start building
 
 ## develop.plan · say
@@ -1136,7 +1165,7 @@ Here's what I'd build next, 1 feature:
 ## develop.plan.box · box
 ? Build this sprint?
 header: Sprint
-- Change it — next, tell me what
+- Change it — hint: Type what to change
 - Yes, build it
 
 ## develop.progress · say
@@ -1157,7 +1186,7 @@ header: Sprint
 header: Approve?
 - Yes, approve it
 - Close, needs tuning
-- Not right — next, tell me what feels off
+- Not right — hint: Type what feels off
 
 ## develop.waiting · say · added
 Every feature of this sprint I could build is built. Waiting for your OK on: {features}. Say "bmuz go" when you're back, and I'll show you each one.
@@ -1166,6 +1195,7 @@ Every feature of this sprint I could build is built. Waiting for your OK on: {fe
 ? **Tune & Revise**
 Let's find what feels off. In your words, what's wrong with it?
 header: Tune
+- Tell me — hint: Type what feels wrong with it
 - Too slow — it drags
 - Too hard — I can't keep up
 - Too easy — nothing to think about
@@ -1180,6 +1210,7 @@ Values you save in the Dev Kit are decisions: I'll keep them.
 ## develop.tune.rule · box · added
 ? No setting will fix this; it's the rule itself. Want to look at the rule together? It goes back to the rulebook, with a dev log entry.
 header: The rule
+pick: only
 - Yes, look at the rule — back to the rulebook, with a dev log entry
 - Not now — keep the rule, note it for later
 
@@ -1189,7 +1220,7 @@ Three lines on how it went: what went well, what went wrong, and what we change 
 {draft}
 header: Look back
 - Keep the draft — those three lines are right
-- Change some — next, tell me what
+- Change some — hint: Type what to change
 
 ## develop.lookback.updated · say
 I've updated the GDD, the rulebook and the technical plan to match what we built. Next sprint: {next}.
@@ -1203,6 +1234,7 @@ Now that the game plays and people have tried it, we can design how a new player
 2. What must a new player understand in the first minute?
 3. Could the first game teach it with no text at all?
 header: Teaching
+- Answer them — hint: Type your answers to any of the three
 - Show me your take — from the playtest notes
 - No playtests yet — skip to what you'd teach first
 
@@ -1233,6 +1265,7 @@ Not ready yet: {missing} isn't done. Want to finish it first, or move it to the 
 ## deliver.notready.box · box · added
 ? Finish it first, or move it to the next stage?
 header: Not ready
+pick: only
 - Finish it first — back to Develop
 - Move it to the next stage — only a must can move
 
@@ -1244,6 +1277,7 @@ These are still placeholders: {standins}. For a {stage} build, placeholders are 
 ? Which should be polished before this build? (pick any)
 header: Polish
 many: yes
+pick: only
 - [each standins] {.}
 - None, ship it as it is
 
@@ -1261,8 +1295,8 @@ The {stage} build is ready and tested on {tested}:
 ## deliver.share.box · box
 ? Share it?
 header: Share
-- Not yet — next, tell me what's missing
-- Share it — the share link goes live
+- Not yet — hint: Type what's missing
+- Share it — the build goes live, ready to share
 
 ## deliver.live · say · added
 It's live: {link} (version {version}).
@@ -1274,6 +1308,7 @@ Back to Develop to {what}.
 ? **Playtest Notes**
 Once people have played it, tell me what happened: what they did, what they said, where they got stuck. Paste notes, links or messages, any way you have them.
 header: Playtests
+- Share them — hint: Type what happened, or paste notes and links (Alt+V)
 - No playtests yet — carry on without notes
 - In this folder — the notes I put in this project's folder
 
@@ -1295,6 +1330,7 @@ Nothing goes public without your clear OK.
 ? Where should it go? (pick any)
 header: Where
 many: yes
+pick: only
 - The web
 - itch.io
 - Steam
@@ -1309,12 +1345,12 @@ Done: {done} · Needs you: {you}.
 ? The store page, written from your pitch: {draft}. Change anything?
 header: Store page
 - Keep it — the page is right
-- Change some — next, tell me what
+- Change some — hint: Type what to change
 
 ## release.gate.box · box
 ? Release {game} on {platform}?
 header: Release
-- Not yet — next, tell me what's missing
+- Not yet — hint: Type what's missing
 - Release it — it goes public
 
 ## release.live · say
@@ -1325,27 +1361,30 @@ header: Release
 
 ## release.walk · box · added
 ? **{platform}, step {n} of {all}:** {step}
-Say "done" when it's done, or ask me anything about it.
+Ask me anything about it.
 header: This step
 - Done — that step is finished
 - Stuck — help me with this step
+- Ask me — hint: Type your question about this step
 
 ## release.walk.live.box · box · added
 ? Is {game} live on {platform}?
 header: Live?
 - Not yet — it isn't showing there yet
-- Yes, it's live — next, I'll paste its link
+- Yes, it's live — hint: Paste its live link (Alt+V)
 
 ## release.walk.link · box · added
 ? When {platform} shows {game} live, paste its link here. I'll check it from outside before I mark it released.
 header: Live link
+- Here it is — hint: Paste its live link (Alt+V)
 - Not live yet — wait until it is
-- Can't find it — help me find the link
+- Can't find it — help me find where it shows
 
 ## release.reactions · box · added
 ? **First Reactions**
 Share what players are saying: reviews, comments, messages. Paste links or text.
 header: Reactions
+- Share them — hint: Paste reviews, comments or links (Alt+V), or type them
 - Nothing yet — no reactions to share
 - In this folder — what I put in this project's folder
 
@@ -1359,7 +1398,7 @@ What did {game} teach us for the next game? Here's my list; change anything:
 · For BMUZ itself: {forbmuz} (sent to Muzzy as suggestions)
 header: Look back
 - Keep the list — it's right
-- Change some — next, tell me what
+- Change some — hint: Type what to change
 
 ## release.none · say · added
 Nothing has gone out yet: {waiting}. Nothing is public. Back to "Where should it go?": pick again when it's ready, or say "stop" to leave it here.
@@ -1373,7 +1412,7 @@ Nothing has gone out yet: {waiting}. Nothing is public. Back to "Where should it
 ? {question}
 header: Keep?
 - Keep — {answer}
-- Change — next, tell me what
+- Change — hint: Type what to change
 
 ## any.type · say · added
 Type your answer below.
@@ -1390,11 +1429,15 @@ Noted in your design document: {decision}.
 ## any.decided · say · added
 Noted: {what} is already decided ({answer}). I won't ask about it again.
 
-## any.decided.what · free · added
-What was decided? Tell me in a line and I'll write it down.
+## any.decided.what · box · added
+? What was decided? Tell me in a line and I'll write it down.
+header: Decided
+- Tell me — hint: Type what was decided, in a line
 
-## any.decided.which · free · added
-Which one is already decided: {options}? I'll still ask about the others.
+## any.decided.which · box · added
+? Which one is already decided: {options}? I'll still ask about the others.
+header: Decided
+- Tell me — hint: Type which one is already decided
 
 ## any.skipped · say · added
 **What I didn't ask about**
@@ -1421,6 +1464,7 @@ That one's on BMUZ: it couldn't {failed}. It's logged as {bug} on BMUZ's own bug
 ## bug.often · box · added
 ? Does it happen every time, or just once?
 header: How often
+pick: only
 - Every time
 - Just once
 - Not sure
@@ -1442,7 +1486,7 @@ Let me look. {time}…
 Sources are on your project page. Does it change anything?
 header: Research
 - No, carry on — it changes nothing
-- Yes — next, tell me what changes
+- Yes — hint: Type what changes
 
 ## research.wait · say · added
 The {helpers} helpers are still working, so I'll start looking once they're done: "{question}".
@@ -1462,6 +1506,7 @@ The research on "{question}" didn't start. Ask again when you want it.
 ## research.lost · box · added
 ? Your research on "{question}" stopped {why}. Ask again?
 header: Research
+pick: only
 - Not now — carry on where we were
 - Ask again — start the same research again
 
