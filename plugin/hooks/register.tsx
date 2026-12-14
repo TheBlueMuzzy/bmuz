@@ -188,7 +188,10 @@ async function cardTyped($: any, e: any, next: any, held: any, text: string): Pr
     await journal($, { ev: 'card.chat', step: held.step, closed: true })
     return add([`BMUZ engine: BMUZ's card ("${held.lines[held.i].header}") is closed: the creative closed it, and its answers are kept. This message is plain chat, not an answer to it: reply to it; "bmuz go" brings the card back.`, ...stepInHints(text)])
   }
-  const { card, act } = E.cardInput(held, text)
+  const { card, act: read } = E.cardInput(held, text)
+  // (F235 task 1: words typed at a gate are never chat: an option's name answers it, a bare "yes" is no decision, other
+  // words go back as what to change — gateCard reads them, pick-only card or not)
+  const act = held.kind === 'gate' && read.type === 'chat' && held.mode === 'asking' ? { type: 'typed', i: held.i, line: held.lines[held.i].id, text: text.trim() } : read
   if (act.type === 'pass') return null
   await markActive($)
   nudges = { key: '', n: 0 }

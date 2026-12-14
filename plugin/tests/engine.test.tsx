@@ -3163,44 +3163,31 @@ function gateWorld(on: any) {
   const w = world(on, base({ current: 'approve', status: 'waiting', finished: ['name'] }))
   return { w, prompts }
 }
-function boxAnswers(on: any) {
-  const asked: any[] = []
-  const queue: any[] = []
-  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => {
-    asked.push(e)
-    const typed = queue.shift()
-    if (typed === undefined) return new Promise(() => {})
-    return { result: { questions: e.questions, answers: { [e.questions[0].question]: typed } } }
-  })
-  return { asked, queue }
-}
+const gateCardOf = (w: any) => JSON.parse(w.files['/proj/.bmuz/state.json']).card
 
-test('F235 task 1: an option typed in the gate\'s box ("approve", "lock it") is that option', async ($, on) => {
+test('F235 task 1 / F247: an option typed at the gate\'s card ("approve") is that option', async ($, on) => {
   const clock = mock.clock(on, { now: 1000 })
-  const box = boxAnswers(on)
-  box.queue.push('approve')
   const { w } = gateWorld(on)
   await start($, true)
   await clock.advance(2000)
-  expect(box.asked.length).toBe(1)
+  expect(gateCardOf(w)).toMatchObject({ kind: 'gate', step: 'approve' })
+  await $.prompt.submit({ text: 'approve' } as any)
+  await clock.advance(10)
   expect(w.files['/proj/.bmuz/journal.jsonl']).toMatch(/"ev":"gate.answer","step":"approve","answer":"Approve"/)
   expect(JSON.parse(w.files['/proj/.bmuz/state.json']).finished).toContain('approve')
 })
 
-test('F235 task 1: words typed in the gate\'s box are never dropped: they send the creative back with those words, never approve', async ($, on) => {
+test('F235 task 1 / F247: words typed at the gate\'s card are never dropped: they send the creative back with those words, never approve', async ($, on) => {
   const clock = mock.clock(on, { now: 1000 })
-  const box = boxAnswers(on)
-  box.queue.push('first player is chosen randomly, and the link is not clickable')
   const { w, prompts } = gateWorld(on)
   await start($, true)
   await clock.advance(2000)
+  await $.prompt.submit({ text: 'first player is chosen randomly, and the link is not clickable' } as any)
   const s = JSON.parse(w.files['/proj/.bmuz/state.json'])
   expect(s.finished).not.toContain('approve')
   expect(s.back).toMatchObject({ step: 'name', gate: 'approve', answer: 'first player is chosen randomly, and the link is not clickable', typed: true })
-  expect(w.files['/proj/.bmuz/journal.jsonl']).not.toMatch(/"ev":"gate.pending"/)
-  await clock.advance(10)
-  // (opened from the start-up timer, the talk step is kicked and starts at that turn's end — F218)
   await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  await clock.advance(10)
   // the step it went back to starts, told their words are the change: not to ask "what?" again
   const talk = prompts.find(p => /BMUZ step "name"/.test(p)) ?? ''
   expect(talk).toMatch(/typed this instead of picking an option: "first player is chosen randomly, and the link is not clickable"/)
@@ -3208,64 +3195,38 @@ test('F235 task 1: words typed in the gate\'s box are never dropped: they send t
   expect(talk).toMatch(/"engine": true/)
 })
 
-test('F235 task 1: a bare "yes" typed in the gate\'s box is no decision: the gate asks its box again after one short reply', async ($, on) => {
+test('F235 task 1 / F247: a bare "yes" typed at the gate\'s card is no decision: the card stays up, and its number answers it', async ($, on) => {
   const clock = mock.clock(on, { now: 1000 })
-  const box = boxAnswers(on)
-  box.queue.push('yes')
   const { w, prompts } = gateWorld(on)
   await start($, true)
   await clock.advance(2000)
+  await $.prompt.submit({ text: 'yes' } as any)
   const s = JSON.parse(w.files['/proj/.bmuz/state.json'])
   expect(s.current).toBe('approve')
   expect(s.finished).not.toContain('approve')
   expect(s.back ?? null).toBe(null)
   expect(prompts[prompts.length - 1]).toMatch(/typed "yes"/)
-  box.queue.push('Approve')
-  await $.turn.complete({ answer: 'Pick one in the box.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  expect(gateCardOf(w)).toMatchObject({ kind: 'gate', mode: 'asking' })
+  await $.prompt.submit({ text: '2' } as any)
   await clock.advance(10)
-  expect(box.asked.length).toBe(2)
   expect(JSON.parse(w.files['/proj/.bmuz/state.json']).finished).toContain('approve')
 })
 
-test('F235 task 1: with the box closed, "lock it" typed in the chat answers the gate (the live bug: it passed by untouched)', async ($, on) => {
+test('F235 task 1 / F247: the gate\'s card closed — chat passes as chat (never an answer), "bmuz go" brings the card back', async ($, on) => {
   const clock = mock.clock(on, { now: 1000 })
-  const box = boxAnswers(on)
-  box.queue.push('')
-  const { w } = gateWorld(on)
+  const { w, prompts } = gateWorld(on)
   await start($, true)
   await clock.advance(2000)
-  expect(w.files['/proj/.bmuz/journal.jsonl']).toMatch(/"ev":"gate.pending"/)
-  const r: any = await $.prompt.submit({ text: 'Approve' } as any)
-  expect(String(r.text)).toMatch(/gate answered/)
-  expect(w.files['/proj/.bmuz/journal.jsonl']).toMatch(/"ev":"gate.answer","step":"approve","answer":"Approve"/)
-})
-
-test('F235 task 1: with the box closed, a bare "ok" typed in the chat brings the box back', async ($, on) => {
-  const clock = mock.clock(on, { now: 1000 })
-  const box = boxAnswers(on)
-  box.queue.push('')
-  const { w } = gateWorld(on)
-  await start($, true)
-  await clock.advance(2000)
-  const ok: any = await $.prompt.submit({ text: 'ok' } as any)
-  expect(String(ok.text)).toMatch(/the box again/)
-  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).current).toBe('approve')
-  box.queue.push('Approve')
-  await $.turn.complete({ answer: 'Pick one in the box.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  expect((await $.prompt.submit({ text: 'close' } as any))?.drop).toMatch(/Card closed/)
+  expect(gateCardOf(w).mode).toBe('closed')
+  await $.prompt.submit({ text: 'what does approving do?' } as any)
+  expect(prompts[prompts.length - 1]).toMatch(/is closed: the creative closed it/)
+  expect(w.files['/proj/.bmuz/journal.jsonl']).not.toMatch(/"ev":"gate.answer"/)
+  await $.prompt.submit({ text: 'bmuz go' } as any)
+  expect(gateCardOf(w).mode).toBe('asking')
+  await $.prompt.submit({ text: '2' } as any)
   await clock.advance(10)
-  expect(box.asked.length).toBe(2)
-})
-
-test('F235 task 1: words typed in the chat at an open gate (box closed) go back with them', async ($, on) => {
-  const clock = mock.clock(on, { now: 1000 })
-  const box = boxAnswers(on)
-  box.queue.push('')
-  const { w } = gateWorld(on)
-  await start($, true)
-  await clock.advance(2000)
-  const r: any = await $.prompt.submit({ text: 'call it Moon Goat Deluxe' } as any)
-  expect(String(r.text)).toMatch(/BMUZ engine/)
-  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).back).toMatchObject({ step: 'name', answer: 'call it Moon Goat Deluxe', typed: true })
+  expect(w.files['/proj/.bmuz/journal.jsonl']).toMatch(/"ev":"gate.answer","step":"approve","answer":"Approve"/)
 })
 
 test('F235 task 1 (finding 13): BMUZ\'s own bug ("engine": true) goes on BMUZ\'s list, never the game\'s: its own line, and never a fix run, even when it blocks', async ($, on) => {
