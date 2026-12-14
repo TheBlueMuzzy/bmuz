@@ -3400,35 +3400,35 @@ function boxWorld(on: any) {
 const CLARIFY = 'The user wants to clarify these questions.\n    This means they may have additional information, context or questions for you.\n    Take their response into account and then reformulate the questions if appropriate.\n    Start by asking them what they would like to clarify.\n\n    Questions asked:\n- "Your Material"\n  (No answer provided)'
 const boxOf = (r: any) => JSON.parse(String(r.result)).box
 
-test('F235 task 8: a question box\'s answer is journaled with its line; the ask for links, now a box, tells Claude its typed words are their material', async ($, on) => {
+test('F235 task 8 / F247: the card\'s typed answer is journaled with its line; the ask for links tells Claude its typed words are their material', async ($, on) => {
   mock.clock(on, { now: 1000 })
-  on('tool.call', { tool: 'AskUserQuestion' }, () => ({ result: 'User has answered your questions: "Your Material…"="https://github.com/a/b". Read the answers carefully.' }))
-  const { w } = boxWorld(on)
+  const { w, prompts } = boxWorld(on)
   await start($, true)
-  const said: any = await $.tool.call({ tool: SAY, line: 'ideate.material' } as any)
-  const box = boxOf(said)
-  expect(box.question).toBe(`**Your Material**${String.fromCharCode(10)}${ASK}`)
-  expect(box.header).toBe('Material')
-  const r: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: box.question, header: box.header, multiSelect: false, options: box.options }] } as any)
-  expect(refused(r)).toBe(false)
-  // (F245: typed in the box, it is held for Claude's ruling; ruled an answer, it is stored with its line)
-  expect((r.context || []).join(' ')).toMatch(/"ruling"[\s\S]*the ask for links/)
+  const r0: any = await $.tool.call({ tool: SAY, line: 'ideate.material' } as any)
+  expect(refused(r0)).toBe(false)
+  const line = cardOf(w).lines[0]
+  expect(line.question).toBe(`**Your Material**${String.fromCharCode(10)}${ASK}`)
+  expect(line.header).toBe('Material')
+  await $.prompt.submit({ text: 'https://github.com/a/b' } as any)
+  // (F245: his words are held for Claude's ruling; ruled an answer, they are stored with its line)
+  expect(prompts[prompts.length - 1]).toMatch(/"ruling"[\s\S]*the ask for links/)
   const ok: any = await $.tool.call({ tool: SAY, ruling: 'answer' } as any)
-  expect(events(w).find((j: any) => j.ev === 'answer')).toMatchObject({ step: 'ask', lines: ['ideate.material'], via: 'box', ruling: 'answer' })
-  expect(JSON.parse(String(ok.result)).then).toMatch(/this message answers your ask for links/)
+  expect(events(w).find((j: any) => j.ev === 'answer')).toMatchObject({ step: 'ask', line: 'ideate.material', via: 'card', ruling: 'answer', text: 'https://github.com/a/b' })
+  expect(String(ok.result)).toMatch(/this message answers your ask for links/)
   expect(JSON.parse(w.files['/proj/.bmuz/state.json']).ask ?? null).toBeNull()
 })
 
 
 
-test('F235 task 8: "Never mind" picked in the ask for links (its question holds quotes) is no material', async ($, on) => {
+test('F235 task 8 / F247: "Never mind" picked at the ask for links (its question holds quotes) is no material', async ($, on) => {
   mock.clock(on, { now: 1000 })
-  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => ({ result: `User has answered your questions: "${e.questions[0].question}"="Never mind". Read the answers carefully.` }))
-  boxWorld(on)
+  const { w, prompts } = boxWorld(on)
   await start($, true)
-  const box = boxOf(await $.tool.call({ tool: SAY, line: 'ideate.material' } as any))
-  const r: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: box.question, header: box.header, multiSelect: false, options: box.options }] } as any)
-  expect((r.context || []).join(' ')).toMatch(/said "never mind" to sharing links/)
+  await $.tool.call({ tool: SAY, line: 'ideate.material' } as any)
+  await $.prompt.submit({ text: '1' } as any)
+  expect(prompts[prompts.length - 1]).toMatch(/^Never mind/)
+  expect(events(w).find((j: any) => j.ev === 'answer')).toMatchObject({ lines: ['ideate.material'], via: 'card', ruling: 'option' })
+  expect(prompts[prompts.length - 1]).toMatch(/said "never mind" to sharing links/)
 })
 
 test('F235 task 8: a box pointing at the project page (define.scope.chart.here is a box now) gets its {link} filled too', async ($, on) => {
@@ -3441,7 +3441,7 @@ test('F235 task 8: a box pointing at the project page (define.scope.chart.here i
   await start($, true)
   const r: any = await $.tool.call({ tool: SAY, line: 'define.chart' } as any)
   expect(refused(r)).toBe(false)
-  expect(boxOf(r).question).toMatch(/^It's on your project page too: file:\/\/\/.*proj\/\.planning\/project-page\.html\. Anything in the wrong box\?/)
+  expect(cardOf(s.w).lines[0].question).toMatch(/^It's on your project page too: file:\/\/\/.*proj\/\.planning\/project-page\.html\. Anything in the wrong box\?/)
 })
 
 

@@ -2213,6 +2213,8 @@ export function cardNote(card, line, answer, then) {
   const shown = cardShown(answer)
   const what = answer.kind === 'skip' ? 'skipped it for now (nothing stored)' : `picked "${shown}" (stored as their answer: one of the script's own choices, no ruling needed)`
   return `BMUZ engine: the creative answered BMUZ's card "${line.header}" (line "${line.id}"): they ${what}.${then ? ` ${then}` : ''}`
+    // (F247: a choice picked at the ask for links says what it means for their material, as a typed answer does)
+    + (line.id === LINKS_LINE && answer.kind !== 'skip' ? ` ${answerNote({ line: LINKS_LINE }, shown)}` : '')
 }
 
 const filled = v => v !== undefined && v !== null && v !== false && !(typeof v === 'string' && !v.trim()) && !(Array.isArray(v) && !v.length)
