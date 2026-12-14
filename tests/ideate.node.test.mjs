@@ -136,8 +136,9 @@ test('task 3: a plain-text question is found; the nudge names it, twice at most;
   assert.equal(E.plainQuestion('Here is the game so far.\n\nWhat do 2-10 do?'), 'What do 2-10 do?')
   assert.equal(E.plainQuestion('1. **How does a match end?**'), 'How does a match end?**')
   assert.equal(E.plainQuestion('All saved. Nothing to ask.'), null)
-  assert.match(E.nudgeFor(step, 'Tell me the concept in your own words?', 0), /asked "Tell me the concept in your own words\?" in plain text[^\n]*Ask it again with AskUserQuestion/)
-  assert.match(E.nudgeFor(step, 'Thanks, noted.', 1), /ended without the question box or step_done/)
+  // (F247: every question is BMUZ's card — a script line, or Claude's own with {"ask": […]}: a plain-text one is nudged)
+  assert.match(E.nudgeFor(step, 'Tell me the concept in your own words?', 0), /asked "Tell me the concept in your own words\?" in plain text[^\n]*Ask it with BMUZ's card instead[^\n]*\{"ask"/)
+  assert.match(E.nudgeFor(step, 'Thanks, noted.', 1), /ended without a question or step_done/)
   assert.equal(E.nudgeFor(step, 'What now?', E.MAX_NUDGES), null)
   const rows = [
     { role: 'user', text: 'BMUZ step "gaps"', toolUses: [] },
@@ -146,39 +147,29 @@ test('task 3: a plain-text question is found; the nudge names it, twice at most;
     { role: 'assistant', text: 'Research questions:\n1. a\n2. b\n3. c\n4. d', toolUses: [{ tool: 'AskUserQuestion' }] },
   ]
   assert.equal(E.turnText(rows), 'Let me read it.\nResearch questions:\n1. a\n2. b\n3. c\n4. d')
-  assert.match(E.hiddenTextProblem(E.turnText(rows)), /6 lines of plain text .* came before this question box/)
-  assert.equal(E.hiddenTextProblem('Two quick gaps, frame first.'), null)
   // every live talk step is told; an auto run gets its own never-ask rule instead
-  assert.match(E.talkPrompt({ id: 'x', results: [] }, 'craft', '', false), /every question to the creative goes through AskUserQuestion/)
-  assert.ok(!/every question to the creative goes through AskUserQuestion/.test(E.talkPrompt({ id: 'x', results: [] }, 'craft', '', true)))
+  assert.match(E.talkPrompt({ id: 'x', results: [] }, 'craft', '', false), /every question to the creative is BMUZ's own card/)
+  assert.ok(!/every question to the creative is BMUZ's own card/.test(E.talkPrompt({ id: 'x', results: [] }, 'craft', '', true)))
+  // (main's call 1) Claude's own questions: 1–3 typing-only card lines, each with a header and a hint
+  const ok = E.adHocLines([{ question: 'What is it called?', header: 'Name', hint: 'Type the name' }, { question: 'Who plays?', header: 'Players', hint: 'Type who' }])
+  assert.deepEqual(ok.lines.map(l => [l.id, l.box.question, l.box.options[0].hint]), [['ask.1', 'What is it called?', 'Type the name'], ['ask.2', 'Who plays?', 'Type who']])
+  const card = E.cardFrom(ok.lines, { step: 'x' })
+  assert.equal(card.pointed, 0)
+  assert.equal(E.cardInput(card, 'Moon Goat').act.type, 'typed')
+  assert.match(E.adHocLines([]).why, /give 1 to 3 questions/)
+  assert.match(E.adHocLines([{ question: 'Q?', header: 'x'.repeat(25), hint: 'Type' }]).why, /"header" is the card's name: 1 to 24/)
+  assert.match(E.adHocLines([{ question: 'Q?', header: 'Q' }]).why, /"hint" is what the chat box asks for/)
+  assert.match(E.adHocLines([1, 2, 3, 4].map(() => ({ question: 'Q?', header: 'Q', hint: 'T' }))).why, /give 1 to 3/)
 })
 
-test('live look 2026-11-10: an option that stands in for typing ("I\'ll paste the link") is refused; real answers pass', () => {
-  const box = (label, description = '') => [{ question: 'Your material?', options: [{ label: 'Nothing to share yet' }, { label, description }] }]
-  // what the live look actually showed, four screens of it
-  for (const fake of ["I'll paste it", "I'll paste the link", 'I will paste a link or text', 'Write it here instead', 'Paste it', 'Type it in', 'Let me paste them'])
-    assert.match(E.fakeTypeOptionProblem(box(fake)) || '', /stands in for typing/, fake)
-  assert.match(E.fakeTypeOptionProblem(box("It's in Google Drive", 'paste the link in Other')) || '', /stands in for typing/)
-  assert.match(E.fakeTypeOptionProblem(box('A Drive link or more text', "paste it in 'Type something'")) || '', /stands in for typing/)
-  // real answers, including the ones the craft notes now use
-  for (const ok of ['Read rules.md and notes.txt', 'Look in this folder again', "That's everything", 'No link — ask me the idea instead', 'Keep going', 'Send it to Define', 'Open it up', 'Nothing yet — help me find one'])
-    assert.equal(E.fakeTypeOptionProblem(box(ok, 'drop your files here first, then pick this')), null, ok)
-  assert.equal(E.fakeTypeOptionProblem(undefined), null)
-  // the refusal points at the box's own fields (F235 task 8: every question is a box; "Chat about this" takes a long or pasted answer)
-  assert.match(E.fakeTypeOptionProblem(box("I'll paste it")) || '', /"Type something\." takes a short answer and "Chat about this" a long or pasted one/)
-  assert.equal(E.PASTE_OPTION, undefined)
-  // every live talk step without script lines is told: links or long text go in the chat, never the box
-  const notes = E.talkPrompt({ id: 'x', results: [] }, 'craft', '', false)
-  assert.match(notes, /Links, notes or any long text: never the box — ask in one short line as your whole reply and end your turn; their next chat message is the answer/)
-  assert.ok(!/Paste links or text/.test(notes))
-})
 
 test('F232 (was live look round 5, ask_paste): the ask for links is the script\'s free line, the creative\'s own words; "never mind" in any form; no stall while any free question is open', () => {
   const script = E.parseScript(readFileSync(join(here, '..', 'plugin', 'script.md'), 'utf8'))
   const links = E.renderLine(script, E.LINKS_LINE, {})
   assert.equal(links.kind, 'box')
-  assert.ok(links.box.question.endsWith('Share your links — paste them with Alt+V. I can read Google Drive folder and/or doc links, GitHub links, and even folder and file links from your computer. If you don\'t want to share any links, just say "never mind".'))
-  assert.match(E.sayNext(links, false), /Call AskUserQuestion now with exactly this box/)
+  assert.match(links.box.question, /Alt\+V/)
+  // (F247: the card asks it; Claude writes nothing of it)
+  assert.equal(E.sayNext(links, false), E.CARD_THEN)
   const open = { step: 'material', line: E.LINKS_LINE, text: links.box.question }
   assert.ok(E.askResumeLine(open).endsWith(links.box.question))
   for (const t of ['never mind', 'Never mind', '  NEVER MIND  ', '"never mind"', 'Never mind.', '“never mind”', '"Never mind."', 'nevermind', 'never mind!'])
@@ -200,11 +191,12 @@ test('F232 (was live look round 5, ask_paste): the ask for links is the script\'
   assert.equal(E.isStalled(P, working, 10_000_000, 1000), false)
   assert.equal(E.isStalled(P, { ...working, ask: null }, 10_000_000, 1000), true)
   assert.equal(E.finish({ ...working, finished: [], retries: {}, results: {} }, P.steps[0], { links: [] }).ask, null)
-  // the say tool: allowed only in a talk step with script lines
-  const S = { id: 't', steps: [{ id: 'material', kind: 'talk', tools: ['AskUserQuestion'], lines: [E.LINKS_LINE] }] }
+  // the say tool: any talk step's (F247: one without script lines asks with {"ask": […]}; the motor refuses its "line")
+  const S = { id: 't', steps: [{ id: 'material', kind: 'talk', tools: ['Read'], lines: [E.LINKS_LINE] }] }
   const st = { ...E.freshState('t'), status: 'working', current: 'material', startedAt: 1 }
   assert.equal(E.judgeTool(S, st, { tool: E.SAY_TOOL }, { auto: false }).allow, true)
-  assert.equal(E.judgeTool({ id: 't', steps: [{ id: 'material', kind: 'talk', tools: ['Read'] }] }, st, { tool: E.SAY_TOOL }).allow, false)
+  assert.equal(E.judgeTool({ id: 't', steps: [{ id: 'material', kind: 'talk', tools: ['Read'] }] }, st, { tool: E.SAY_TOOL }).allow, true)
+  assert.equal(E.judgeTool({ id: 't', steps: [{ id: 'material', kind: 'script', run: ['x'] }] }, st, { tool: E.SAY_TOOL }).allow, false)
 })
 
 test('live look round 5: one paste, many links — Drive, GitHub repo/tree/blob, Windows paths, quoted paths with spaces, file:///', () => {

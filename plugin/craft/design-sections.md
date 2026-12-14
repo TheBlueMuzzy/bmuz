@@ -2,9 +2,9 @@ Craft note (design, step "sections" — the script's 3.2 The Rulebook: then outw
 
 Read .planning/design/RULEBOOK.md, .planning/GDD.md (every chapter) and .planning/research/design-rulebooks.md if it exists. Skip a question the rulebook or the GDD already answers fully; ask the rest.
 For each section below, in this order, one at a time:
-  a. Say its line and ask its box.
+  a. Say its line (the card asks it).
   b. Write that section from their answer, in their words, short rules. "TBD", "X" and "Rule A / Rule B, to test" are fine. Don't polish.
-  c. Check it with the box "design.rulebook.ok": "section" = the section's name ("Hidden information") and "lines" = what you wrote, as a list (at most 4 short lines; the rest is on the page). The box asks "Is <section> right?" with those lines inside it, so they see exactly what they are saying yes to (B014: a bare "Is that right?" under a covered text was a statement they couldn't answer). "Change something": {"wait": true}, change it, show it again in the same box.
+  c. Check it with the box "design.rulebook.ok": "section" = the section's name ("Hidden information") and "lines" = what you wrote, as a list (at most 4 short lines; the rest is on the page). The box asks "Is <section> right?" with those lines inside it, so they see exactly what they are saying yes to (B014: a bare "Is that right?" under a covered text was a statement they couldn't answer). "Change something": the words they typed with it say what; change it, show it again in the same box.
   d. A reply in their own words is yours to rule first (answer · correction · asked back). Asked back ("what question am I answering?"): rethink, then ask the same box again with "reword", naming the section and what you need from them in your own words.
 The sections and their lines:
 1. How to Win and Game End: "design.rulebook.win".

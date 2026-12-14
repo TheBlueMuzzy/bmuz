@@ -164,7 +164,6 @@ test('task 4: the card says press ➤ Send to Claude (no box), and the new lines
   const a = E.renderLine(script, 'design.sketch.answered', { sketch: 'S02' })
   assert.equal(a.box.question, 'Did S02 answer its question?')
   assert.deepEqual(a.box.options.map(o => o.label), ['Yes, keep these values', 'Partly', "No, it didn't answer it", 'Something to add'])
-  assert.deepEqual(a.box.options.map(o => E.waitWhat(o.description)), [null, "tell me what's off", null, 'type it'])
 })
 
 test('task 4: a say line may carry a card (done/try/todo); its "try" must name what BMUZ opens', () => {

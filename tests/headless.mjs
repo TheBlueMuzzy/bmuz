@@ -619,6 +619,9 @@ const scenarios = {
     check('F232 (ideate): with no answer for "Ready for Define?" an auto run stays in Ideate', JSON.parse(read('bmuz.json') || '{}').pipeline === 'ideate', read('bmuz.json'))
     // F234: a new idea's document holds only ideas and open questions, so every step asks everything
     check('F234 (ideate): a new idea gets every question: Feelings & Hopes planned "ask", nothing skipped or confirmed, no rules asked for', js.some(j => j.ev === 'ask' && j.fields && j.step === 'feelings') && !js.some(j => j.ev === 'skip' || j.ev === 'confirm' || (j.ev === 'step.skip' && j.by === 'fields')) && !js.some(j => j.ev === 'step.start' && j.step === 'rules-ask') && !existsSync(join(dir, '.planning/research/fields.json')), trailOf(js.filter(j => ['ask', 'skip', 'confirm'].includes(j.ev))))
+    // F247: BMUZ asks with its own card; Claude Code's question box never comes up (not even refused) in an Ideate run
+    const askBox = js.filter(j => j.tool === 'AskUserQuestion' || /AskUserQuestion/.test(JSON.stringify(j.box || '')))
+    check('F247 (ideate): no AskUserQuestion in the journal — every question went through BMUZ\'s card', askBox.length === 0, askBox.map(j => j.ev).join(', '))
   },
 
   // F232: "I'm not sure yet" → the spark questions; a rulebook file and an art folder shared → read, the art listed by

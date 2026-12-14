@@ -1,1 +1,1 @@
-Craft note (step "name"): ask the creative what their game is called, in one short question with AskUserQuestion. Offer two playful suggestions plus their own. Don't ask anything else and don't start building.
+Craft note (step "name"): ask the creative what their game is called, in BMUZ's card: say {"ask": [{"question": "What's your game called?", "header": "Name", "hint": "<two playful suggestions>, or type your own"}]}; their typed reply is the name. Don't ask anything else and don't start building.

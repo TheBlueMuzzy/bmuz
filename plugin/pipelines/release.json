@@ -14,7 +14,7 @@
     {
       "id": "where", "kind": "talk", "needs": ["welcome"], "no": "6.0", "title": "Welcome to Release",
       "description": "Where should it go? (pick any)",
-      "tools": ["AskUserQuestion", "ToolSearch", "Read"], "lines": ["release.where"], "opening": ["release.where"], "must": ["release.where"],
+      "tools": ["ToolSearch", "Read"], "lines": ["release.where"], "opening": ["release.where"], "must": ["release.where"],
       "craft": "craft/release-where.md", "results": ["platforms"],
       "done": { "type": "script-ok", "run": ["node", "{plugin}/scripts/launch.mjs", "where", "{platforms}", "{auto}"] }
     },

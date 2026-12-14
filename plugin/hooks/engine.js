@@ -462,6 +462,21 @@ function mergeResults(finished, resultsBy) {
   return Object.assign({}, ...finished.map(id => (resultsBy && resultsBy[id]) || {}))
 }
 
+// F247 review fix 5: the card a state may keep when `stepId` is the step running (null: none runs). A step's or a gate's
+// card belongs to its own step only; a step-in's card and the next-stage offer belong to no step and stay, but a step's
+// card under a step-in goes by the same rule. Returns the card, or null.
+export function cardFor(card, stepId) {
+  if (!card || typeof card !== 'object') return null
+  if (card.kind === 'stepin' || card.kind === 'offer') {
+    if (!card.under) return card
+    const under = cardFor(card.under, stepId)
+    if (under === card.under) return card
+    const { under: _gone, ...rest } = card
+    return under ? { ...rest, under } : rest
+  }
+  return stepId && card.step === stepId ? card : null
+}
+
 // Takes steps off the finished list (undo, a gate sending the creative back): their results
 // and retry counts go too, so they run fresh.
 function dropSteps(state, drop) {
@@ -470,6 +485,8 @@ function dropSteps(state, drop) {
   const retries = Object.fromEntries(Object.entries(state.retries || {}).filter(([id]) => !drop.has(id)))
   // (F245 fix 3: nor a reply waiting for its ruling, nor an ask-back — the step starts again clean)
   const out = { ...state, finished, resultsBy, retries, ask: null, sketchWait: null, boxes: [], opened: null, said: null, reply: null, askedBack: null, results: state.resultsBy ? mergeResults(finished, resultsBy) : state.results }
+  // (F247 review fix 5: every caller leaves no step running: no step's card stays; a step-in's or the offer's does)
+  if (state.card) out.card = cardFor(state.card, null)
   // (F241: a step taken off loses what it kept across "again")
   if (state.againKept) out.againKept = Object.fromEntries(Object.entries(state.againKept).filter(([id]) => !drop.has(id)))
   // A skipped step taken off the finished list runs for real next time.
@@ -693,7 +710,7 @@ export function talkPrompt(step, craft, why, auto, decided = [], more = {}) {
     // The same words at every step, from the engine, so wrapping up is always offered the same way.
     lines.push(auto
       ? `Wrap-up: in an auto run keep going (leave "wrap" out of the result).`
-      : `Wrap-up: the creative may wrap up at any point. When this step's own questions are done, ask one more with AskUserQuestion: "Keep going (next: ${more.wrap.next}), or wrap up now (what's collected is saved, then ${more.wrap.to})?" with the options "Keep going" first and "Wrap up". If they wrap up, here or earlier in their own words, finish the step with what you have and add "wrap": true to the result.`)
+      : `Wrap-up: the creative may wrap up at any point. When this step's own questions are done, ask one more in one plain line, last in your reply: "Keep going (next: ${more.wrap.next}), or wrap up now (what's collected is saved, then ${more.wrap.to})?", and end your turn. If they wrap up, here or earlier in their own words, finish the step with what you have and add "wrap": true to the result.`)
   } else if (step.wrapTo && step.lines) lines.push(`Jumping ahead: when the creative's answer skips the rest of this stage (the craft note says which), add "wrap": true to the result.`)
   // (headless define 2026-11-10: haiku copied the "..." placeholders' shape and handed every list back as one string —
   // a 5-line story as one line, pillars without their "settles")
@@ -1123,17 +1140,12 @@ export function fillDeep(v, vars) {
   return v
 }
 
-// A refused question that a person refused (Esc, or "no" on the box): Claude Code's fixed wording for a
-// tool use the user rejected. Only other refusals mean nobody can answer in this session.
-export function isPersonDeclining(res) {
-  // (the whole result is read: which field carries the words isn't in the mod docs)
-  const text = JSON.stringify(res ?? '')
-  return /doesn't want to proceed|tool use was rejected|user rejected tool use|interrupted by user/i.test(text)
-}
 
 // ---- Asking only through the question box (F228 task 3; discover-live-review-2026-11-09.md S3 and #20b) ----
+// F247: what Claude is told when it reaches for Claude Code's own question box in a BMUZ project.
+export const ASK_REFUSAL = `BMUZ engine: BMUZ asks with its own card, never AskUserQuestion. To ask the creative something, say the script's line (${'mcp__bmuz__say'} {"line": "<id>"}); a question the script doesn't have is BMUZ's card too: ${'mcp__bmuz__say'} {"ask": [{"question": "…", "header": "a few words", "hint": "what to type, e.g. Type the game's name"}]} (1 to 3), and their answer comes back with what to do.`
 // Every live talk step is told this, whatever its craft note says.
-export const ASK_RULE = 'Asking: every question to the creative goes through AskUserQuestion (their own words go in its "Other"). Never ask anything in plain text: the creative doesn\'t see it as a question and the run waits (a live run stalled 18 minutes on one). Nothing they must read goes in plain text in the same turn as the question box: the box covers it. Put it inside the question or the options\' descriptions, with at most one short line before the box. A turn of a talk step ends only with the box answered and more to do, or with step_done. Options: only real answers, two is fine, never filler. Never an option that only means "I\'ll type or paste it" (picking an option ends the question with nothing typed). Links, notes or any long text: never the box — ask in one short line as your whole reply and end your turn; their next chat message is the answer: every link or path in it is material, one item each; "never mind" means none. (The box\'s own "Type something." field is easy to miss and paste doesn\'t reach it until it\'s selected — live look 2026-11-10.) Anything that asks them to put files in this folder gives the folder\'s full path, so they can find it. If the creative closes the box without an answer (Esc, or "Type something." sent empty — the same thing to you), write ONE short line: "Nothing came through. Paste it as your next message, or say carry on." and end your turn; their next message is the answer. Never repeat it. Judge every reply before you use it (F245): an answer, a correction, or asked back — a question back, "I don\'t understand", "what am I answering?". Asked back is no answer: store nothing from it, rethink what you asked, answer them in your own words showing the thing it is about, and ask again in new words; never the same question restated.'
+export const ASK_RULE = `Asking (F247): every question to the creative is BMUZ's own card, above the chat box; Claude Code's question box (AskUserQuestion) is refused in a BMUZ project, and a question in plain text gets missed. To ask, call mcp__bmuz__say with {"ask": [{"question": "…", "header": "a few words", "hint": "what to type, e.g. Type the game's name"}]} — 1 to 3 questions, one card — write nothing of them, and end your turn; their answer comes back with what to do. Links, notes or any long text: the hint says so ("Paste links (Alt+V)…"); every link or path in their reply is material, one item each; "never mind" means none. Anything that asks them to put files in this folder gives the folder's full path, so they can find it. Judge every reply before you use it (F245), then call mcp__bmuz__say with {"ruling": "answer" | "correction" | "asked back"}: asked back — a question back, "I don't understand", "what am I answering?" — answers nothing: store nothing from it, answer them in your own words showing the thing it is about, and end your turn (the card stays up on that question; never restate it).`
 export const MAX_NUDGES = 2
 
 // The question a message asks in plain text (one of its last lines ending in "?"), or null.
@@ -1150,9 +1162,10 @@ export function nudgeFor(step, answer, n = 0) {
   if (n >= MAX_NUDGES) return null
   const q = plainQuestion(answer)
   const head = `BMUZ engine — this message comes from the BMUZ engine, not the creative (step "${step.id}").`
+  // (F247: every question is BMUZ's card — the script's line, or one of Claude's own with {"ask": […]})
   return q
-    ? `${head} The last message asked "${q}" in plain text, where the creative can miss it and the run waits. Ask it again with AskUserQuestion (their own words go in "Other"), with nothing else written outside the box.`
-    : `${head} The turn ended without the question box or step_done, so the run would wait. Carry on with the step: ask with AskUserQuestion, or call ${ENGINE_TOOL} if it's finished.`
+    ? `${head} The last message asked "${q}" in plain text, where the creative can miss it and the run waits. Ask it with BMUZ's card instead: the step's script line if it has one, else ${SAY_TOOL} {"ask": [{"question", "header", "hint"}]}; write nothing of it, and end your turn.`
+    : `${head} The turn ended without a question or step_done, so the run would wait. Carry on with the step: say its next line (${SAY_TOOL}; a question goes up in BMUZ's card), or call ${ENGINE_TOOL} if it's finished.`
 }
 
 // The assistant's plain text in the current turn so far: every assistant message after the last real prompt (a user
@@ -1168,83 +1181,10 @@ export function turnText(rows) {
   return out.join('\n')
 }
 
-// Is there more plain text before a question box than one short line? Returns the refusal's words, or null.
-// What came before the card at the end of a turn's text: the text less the card's own lines (as many as it has).
-function cutCard(text, card) {
-  const n = card.split(/\r?\n/).filter(l => l.trim()).length
-  const rows = text.split(/\r?\n/)
-  let seen = 0
-  let i = rows.length
-  while (i > 0 && seen < n) { i -= 1; if (rows[i].trim()) seen += 1 }
-  return rows.slice(0, i).join('\n').trim()
-}
 
-// card (F236): the engine's own step card handed out with this box. It is short by its make (one line per part, three at
-// most), so when the turn's text ends with it, it is not counted: what came before it may be one short line.
-export const CARD_BEFORE = { chars: 160, lines: 1 }
-export function hiddenTextProblem(text, card = '') {
-  let t = String(text || '').trim()
-  const c = String(card || '').trim()
-  if (c && plainWords(t).endsWith(plainWords(c))) {
-    const before = cutCard(t, c)
-    if (before.length <= CARD_BEFORE.chars && before.split(/\r?\n/).filter(l => l.trim()).length <= CARD_BEFORE.lines) return null
-  }
-  const lines = t.split(/\r?\n/).filter(l => l.trim()).length
-  if (t.length <= 300 && lines <= 3) return null
-  return `BMUZ engine: ${lines} line${lines === 1 ? '' : 's'} of plain text (${t.length} characters) came before this question box in the same turn, and the box covers them: the creative can't read them (live run: "i don't see 5 research questions that you're referring to"). Ask again with everything they need to read inside the question or the options' descriptions, and at most one short line before the box.`
-}
 
-// An option that stands in for typing ("I'll paste the link", "Write it here instead", "It's in Drive — paste it in
-// Other"): picking it ends the question with nothing typed, so the creative is asked again and again (live look
-// 2026-11-10: four screens of "I'll paste it", never a field to paste into). The box's own "Type something" is the
-// only place to type. questions = AskUserQuestion's input.questions. Returns the refusal's words, or null.
-const TYPE_WORD = '(paste|type|write|enter|drop|give|share|send)'
-const FAKE_LABEL = [
-  new RegExp(`\\b(i'?ll|i will|let me|i can|i want to)\\s+(just\\s+)?${TYPE_WORD}\\b`, 'i'),
-  /^\s*(paste|type|write)\b/i,
-  new RegExp(`\\b${TYPE_WORD}\\s+(it|them|that|the\\s+\\w+|a\\s+\\w+|my\\s+\\w+)\\s+(here|in|instead)\\b`, 'i'),
-]
-const FAKE_DESC = /\b(paste|type|write|enter)\b[^.]*\b(in|into)\s+["'“‘]?(other|type something)\b/i
-export function fakeTypeOptionProblem(questions) {
-  for (const q of Array.isArray(questions) ? questions : []) {
-    for (const o of Array.isArray(q && q.options) ? q.options : []) {
-      const label = String((o && o.label) || '')
-      const desc = String((o && o.description) || '')
-      if (FAKE_LABEL.some(r => r.test(label)) || FAKE_DESC.test(desc)) {
-        return `BMUZ engine: the option "${label}" stands in for typing, but picking an option ends the question with nothing typed — the creative gets asked again and never gets a field to paste into (live look: four screens of "I'll paste it"). Drop that option: the box's own "Type something." takes a short answer and "Chat about this" a long or pasted one (links, notes). Keep only options that are real answers — two is fine, no filler.`
-      }
-    }
-  }
-  return null
-}
 
-// A question box with fewer than 2 or more than 4 options: Claude Code refuses it for its shape (live run 2026-11-10
-// 14:37, Ideate's gaps: "fewer than 2 options"). The engine says so first, plainly. A question with no options list
-// is left to Claude Code's own check. Returns the refusal's words, or null.
-export function optionCountProblem(questions) {
-  for (const q of Array.isArray(questions) ? questions : []) {
-    const opts = q && q.options
-    if (!Array.isArray(opts)) continue
-    if (opts.length < 2 || opts.length > 4) {
-      const what = String((q && (q.header || q.question)) || 'a question').slice(0, 80)
-      return `BMUZ engine: "${what}" has ${opts.length} option${opts.length === 1 ? '' : 's'}; the question box takes 2 to 4 real options. ${opts.length < 2 ? 'With only one way forward there is nothing to choose: take it, say so in one line, and carry on (no filler second option).' : 'Keep the 4 that matter most.'} Ask the other questions again on their own.`
-    }
-  }
-  return null
-}
 
-// What a refused question box means (F231, live run 2026-11-10: a shape refusal was read as "nobody is here", so the
-// rest of Ideate and all of Define ran unattended). Only a refusal saying the tool can't be used in this session
-// (a background session lists it but refuses it: headless check 15) means nobody can answer. A shape refusal
-// (InputValidationError: too few options, too many) and any other refusal is a failed ask: Claude reads it and asks
-// again. res = the tool's result.
-export function isShapeRefusal(res) {
-  return /InputValidationError|too_small|too_big|invalid_type|Too (small|big): expected/i.test(JSON.stringify(res ?? ''))
-}
-export function isNobodyToAsk(res) {
-  if (isShapeRefusal(res)) return false
-  return /not available in this session|(isn'?t|is not|not) available|unavailable|non-?interactive|no (one|user|person) (is )?(here |available )?to (answer|ask)|nobody (is )?(here|available) to|can(not|'t) ask (the )?(user|person)/i.test(JSON.stringify(res ?? ''))
-}
 
 /// ---- Free answers: "your next message is the answer" (F228's ask for links, generalised in F232 task 2) ----
 // The question box's only text field is its last row, "Type something.": easy to miss, and paste doesn't reach it
@@ -1297,17 +1237,6 @@ export function commandNote(command, open) {
   return `BMUZ engine: this message ends with the command "${command}", typed after other words, so Claude Code sent it as a plain message and the command did not run. It is not an answer${open ? ` to "${open.line}": that question is still open` : ''}. Tell the creative in one short line that a command only runs when it is typed alone at the start of an empty message${open ? ', then end your turn (their next message is the answer)' : ''}.`
 }
 
-// F235 task 8: "Chat about this" picked in a question box. Claude Code answers the call with an error result: "The user
-// wants to clarify these questions. … Start by asking them what they would like to clarify." (read in a headless run's
-// transcript, .scratch/bmuz-define-test). Their answer is their next chat message: a long one, a paste, links.
-export function isChatInstead(res) {
-  return /user wants to clarify these questions/i.test(JSON.stringify(res ?? ''))
-}
-export const CHAT_LINE = 'any.chat'
-// What Claude is told beside that result (it overrides Claude Code's "start by asking them what to clarify").
-export function chatNote(line, words) {
-  return `BMUZ engine: the creative picked "Chat about this": their answer to "${line}" comes as their next chat message (a long answer, a paste, links), and the engine takes it as the answer. Don't ask what they want to clarify and don't ask the question again: ${words ? `write exactly this line as your whole reply — ${words} — and end your turn.` : 'write one short line inviting them to type or paste it, and end your turn.'}`
-}
 
 // What Claude is told beside the creative's answer (prompt context: the creative never sees it).
 export function answerNote(ask, text) {
@@ -1325,21 +1254,6 @@ export function askResumeLine(ask) {
   return `Your question (script line "${ask.line}") is still open: write exactly this as your whole reply and end your turn — ${ask.text}`
 }
 
-// The text of a question box's answer, whatever field carries it (the mod docs don't fix the result's shape).
-export function answerText(res) {
-  if (res == null) return ''
-  if (typeof res === 'string') return res
-  for (const k of ['text', 'result', 'content', 'value']) {
-    const v = res[k]
-    if (typeof v === 'string' && v.trim()) return v
-    if (Array.isArray(v)) {
-      const t = v.map(x => (typeof x === 'string' ? x : x && typeof x.text === 'string' ? x.text : '')).join('\n')
-      if (t.trim()) return t
-    }
-    if (v && typeof v === 'object') { const t = answerText(v); if (t) return t }
-  }
-  return JSON.stringify(res)
-}
 
 // ---- F245: a reply that asks back is not an answer (Sirius Smugglers, Design 3.2 The Rulebook, 2026-12-07: "what
 // question am I answering?" typed into a bare "Is that right?" was stored as the answer, twice, and Claude's reworded
@@ -1350,54 +1264,7 @@ export function answerText(res) {
 // itself (ruling "option"): an answer by construction. ----
 export const RULINGS = ['answer', 'correction', 'asked back']
 export const ASKED_BACK = 'asked back'
-// The longest question of Claude's own a reworded box takes (the thing it checks is shown beside it, on top of this).
-export const REWORD_MAX = 400
 
-// What came back for each box asked: [{ line, text, option }]. option: one of the box's own options was picked (its
-// label, or "label — description"; for "pick any", every part a label). Anything else is their own words. A reply the
-// engine can't read for a box is their words too (held for a ruling, never taken as an answer).
-// asked = the boxes this call asked ({ id, box }); questions = AskUserQuestion's input.questions; res = its result.
-export function boxReplies(asked, questions, res) {
-  const t = answerText(res)
-  const list = Array.isArray(asked) ? asked : []
-  const qs = Array.isArray(questions) ? questions : []
-  const raw = list.map(b => {
-    const q = qs.find(x => x && plainWords(x.question) === plainWords(b.box && b.box.question))
-    return String(q ? q.question : (b.box && b.box.question) || '')
-  })
-  // (F245 fix 6: a box that shows what it checks has a question of several lines, and how Claude Code echoes it isn't
-  // known — as written, with its line breaks run into spaces, or with them written "\n". Read it as written when every
-  // question is found that way; else read the whole reply with line breaks and spacing evened out, both sides.)
-  const find = (text, q) => (q ? text.indexOf(`"${q}"="`) : -1)
-  let text = t
-  let qsAt = raw
-  if (raw.some(q => find(t, q) < 0)) {
-    const flat = s => String(s).replace(/\\n/g, ' ').replace(/\s+/g, ' ')
-    text = flat(t)
-    qsAt = raw.map(flat)
-  }
-  const at = qsAt.map(q => find(text, q))
-  return list.map((b, i) => {
-    if (at[i] < 0) return { line: b.id, question: raw[i], text: t.trim(), option: false }
-    const from = at[i] + qsAt[i].length + 4
-    const after = at.filter(x => x > at[i])
-    let v
-    if (after.length) v = text.slice(from, Math.min(...after)).replace(/"\s*,?\s*$/, '')
-    else { const rest = text.slice(from); const j = rest.lastIndexOf('"'); v = j >= 0 ? rest.slice(0, j) : rest }
-    v = v.trim()
-    const opts = (b.box && b.box.options) || []
-    const isLabel = x => opts.some(o => plainWords(o.label) === plainWords(x) || plainWords(`${o.label} — ${o.description}`) === plainWords(x))
-    const option = !!v && (isLabel(v) || (!!(b.box && b.box.multiSelect) && allLabels(plainWords(v), opts.map(o => plainWords(o.label)))))
-    return { line: b.id, question: raw[i], text: v, option }
-  })
-}
-// (F245 fix 7) "Pick any" answers: the picked labels joined with ", ". A label may hold a comma itself ("Art, music"),
-// so the answer is read label by label, whole labels only, never split on its commas.
-function allLabels(s, labels) {
-  if (!s) return false
-  return labels.filter(Boolean).some(l => s === l || (s.startsWith(`${l},`) && allLabels(s.slice(l.length + 1).trim(), labels)))
-}
-export const needsRuling = replies => (Array.isArray(replies) ? replies : []).some(r => !r.option)
 
 // A ruling as Claude sends it: one of RULINGS for the whole reply, or { "<line>": ruling } for each of its lines.
 // Returns { byLine } or { why }.
@@ -1434,17 +1301,28 @@ export function rulingHold(state, tool, input = {}) {
 export function rulingNote(reply) {
   const words = String(reply && reply.text || '')
   const links = reply && reply.lines && reply.lines.includes(LINKS_LINE)
-  return `BMUZ engine: the creative answered ${reply.lines.map(l => `"${l}"`).join(', ')} in their own words: "${plainWords(words).slice(0, 200)}${plainWords(words).length > 200 ? '…' : ''}". Nothing is stored yet. Judge it before anything else, then call ${SAY_TOOL} with {"ruling": …}: "answer" (it answers the question), "correction" (it corrects what you showed), or "asked back" (a question back, "I don't understand", "what am I answering?": it answers nothing). Asked back: nothing is stored as their answer and the step stays open; ${reply.via === 'box' || reply.box ? `in the same call you may ask the same box again reworded — "line", "slots" and "reword": your own question, naming and showing the thing it is about (the options stay the script's)` : 'reply in your own words, short, showing the thing it is about, and end your turn: the question stays open and their next message is the answer'}.${links ? ' (This is the ask for links: an answer\'s links and paths are their material, one item each; "never mind" means none.)' : ''}`
+  // (review fix 4: the card's typing choice their words came in through; review fix 1: a number + words reads two ways)
+  const through = reply && reply.choice ? ` (through the choice "${reply.choice}")` : ''
+  const nb = reply && reply.numbered
+  const two = nb ? ` It starts with a number, so it reads two ways: choice ${nb.k + 1} "${nb.labels.join(', ')}" plus their words "${plainWords(nb.more).slice(0, 120)}", or their own words "${plainWords(words).slice(0, 120)}" (the number is part of what they mean). With "answer" or "correction", say which with "reading": "choice" or "own" in the same call; when you can't tell, rule it "asked back" and ask them.` : ''
+  return `BMUZ engine: the creative answered ${reply.lines.map(l => `"${l}"`).join(', ')} in their own words${through}: "${plainWords(words).slice(0, 200)}${plainWords(words).length > 200 ? '…' : ''}". Nothing is stored yet.${two} Judge it before anything else, then call ${SAY_TOOL} with {"ruling": …}: "answer" (it answers the question), "correction" (it corrects what you showed), or "asked back" (a question back, "I don't understand", "what am I answering?": it answers nothing). Asked back: nothing is stored as their answer and the step stays open; ${reply.card ? 'BMUZ\'s card stays up on that question, in the script\'s words: answer them in your own words, short, showing the thing it is about, and end your turn (never restate the card\'s question or choices)' : 'reply in your own words, short, showing the thing it is about, and end your turn: the question stays open and their next message is the answer'}.${links ? ' (This is the ask for links: an answer\'s links and paths are their material, one item each; "never mind" means none.)' : ''}`
 }
 
 // The ruling applied: the lines answered (stored by the caller, in the journal) and the lines asked back (nothing
 // stored; a box line may then be reworded; a free question or a wait is open again). Returns { state, answered,
 // askedBack: [{ line, words }] }.
-export function applyRuling(state, ruling) {
+export const READINGS = ['choice', 'own']
+export function applyRuling(state, ruling, reading) {
   const reply = state && state.reply
   const read = readRuling(reply, ruling)
   if (read.why) return { state, answered: [], askedBack: [], why: read.why }
   const answered = reply.lines.filter(l => read.byLine[l] !== ASKED_BACK)
+  // (review fix 1: a number + words reads two ways; an answer says which)
+  const how = String(reading ?? '').trim().toLowerCase()
+  if (reply.numbered && answered.length && !READINGS.includes(how)) {
+    const nb = reply.numbered
+    return { state, answered: [], askedBack: [], why: `BMUZ engine: their words start with a number, so say which reading you rule with "reading" in the same call: "choice" (choice ${nb.k + 1} "${nb.labels.join(', ')}" plus "${plainWords(nb.more).slice(0, 80)}") or "own" (their own words, the number part of them). Can't tell? Rule it "asked back" and ask them.` }
+  }
   const back = reply.lines.filter(l => read.byLine[l] === ASKED_BACK)
   const wordsOf = line => {
     const r = (reply.replies || []).find(x => x.line === line)
@@ -1460,7 +1338,7 @@ export function applyRuling(state, ruling) {
   const kept = clearAskedBack(state, answeredBoxes)
   const items = kept.askedBack && kept.askedBack.step === reply.step ? [...kept.askedBack.items] : []
   // (a box line — asked in a box, or a box opened as "Chat about this" — is reworded; a free question or a wait opens again)
-  const boxLine = !reply.ask || !!reply.box
+  const boxLine = (!reply.ask || !!reply.box) && !reply.card
   // (asked back again on the same box: one record, with their latest words)
   if (boxLine) for (const line of back) {
     const i = items.findIndex(x => x.line === line && x.key === keyOf(line))
@@ -1469,8 +1347,8 @@ export function applyRuling(state, ruling) {
     else items.push(item)
   }
   const next = { ...state, reply: null, askedBack: items.length ? { step: reply.step, items } : null }
-  if (back.length && !boxLine && reply.ask) next.ask = reply.ask
-  return { state: next, answered, answeredBoxes, askedBack: back.map(line => ({ line, words: wordsOf(line) })), byLine: read.byLine }
+  if (back.length && !boxLine && reply.ask && !reply.card) next.ask = reply.ask
+  return { state: next, answered, answeredBoxes, askedBack: back.map(line => ({ line, words: wordsOf(line) })), byLine: read.byLine, ...(reply.numbered && answered.length ? { reading: how } : {}) }
 }
 
 // (F245 fix 2) What a box is about, as a key: its question in the script's words with its slots filled, without what
@@ -1482,16 +1360,6 @@ export function boxKey(rendered) {
   return h.toString(36)
 }
 
-// The box lines of the step running now that the creative asked back and haven't answered since.
-export function askedBackOpen(state) {
-  const a = state && state.askedBack
-  return a && a.step === state.current && Array.isArray(a.items) ? [...new Set(a.items.map(x => x.line))] : []
-}
-// The ask-back on record for this box (its line and key) in the step running now, or null.
-export function askedBackFor(state, line, key) {
-  const a = state && state.askedBack
-  return (a && a.step === state.current && Array.isArray(a.items) && a.items.find(x => x.line === line && x.key === String(key || ''))) || null
-}
 // Boxes answered (a picked option, or a ruled answer — [{ line, key }]): no longer asked back.
 export function clearAskedBack(state, boxes) {
   const a = state && state.askedBack
@@ -1499,31 +1367,48 @@ export function clearAskedBack(state, boxes) {
   const left = a.items.filter(x => !(boxes || []).some(b => b && b.line === x.line && String(b.key || '') === x.key))
   return { ...state, askedBack: left.length ? { ...a, items: left } : null }
 }
-// step_done while a box is asked back: the step stays open until it is asked again and answered.
-export function askedBackHold(state) {
-  const open = askedBackOpen(state)
-  if (!open.length) return null
-  const first = state.askedBack.items[0]
-  return `BMUZ engine: the creative asked back on ${open.map(l => `"${l}"`).join(', ')} ("${String(first.words).slice(0, 120)}"), so it isn't answered and the step isn't finished. Ask it again with its question reworded ({"line": "${first.line}", "slots": {…} as before, "reword": "<your question>"}) and take their answer first.`
+// F247: step_done while the step's card waits for the creative (open, or closed with lines unanswered, or a typed answer
+// still being read): refused. (A wrap-up is the creative's choice, and passes.)
+// (review sweep) Step-ins' cards stack: a bug's "how often" over "already decided" over the step's card. cardBase: the card
+// at the bottom; cardSetBase: the stack with that bottom card replaced (null: taken off).
+export function cardBase(c) {
+  while (c && c.kind === 'stepin' && c.under) c = c.under
+  return c
+}
+export function cardSetBase(c, base) {
+  if (!c || c.kind !== 'stepin' || !c.under) return base
+  const u = cardSetBase(c.under, base)
+  if (u) return { ...c, under: u }
+  const { under: _gone, ...rest } = c
+  return rest
+}
+export function cardHold(state) {
+  const top = cardHeld(state)
+  // (F247 review fix 7: a step-in's card over the step's card — "already decided", a bug's "how often" — still leaves
+  // the step's card waiting under it)
+  const base = cardBase(top)
+  const c = base !== top && base.step === state.current ? base : top
+  if (!c || c.kind !== 'step') return null
+  if (!cardLeft(c) && c.mode !== 'reading' && c.mode !== 'review') return null
+  const line = c.lines[c.i] || c.lines[0]
+  return `BMUZ engine: BMUZ's card ("${line.header}") still waits for the creative's answer${c.mode === 'closed' ? ' (they closed it; "bmuz go" brings it back)' : ''}, so the step isn't finished. End your turn: their answer comes back with what to do.`
+}
+// F247 review fix 7: a new step card (a box line, Claude's own {"ask"}) never replaces a card that still waits — a step's
+// card with lines left, their words being read, the summary up, or closed with lines left; nor a step-in's card that is up.
+// The same lines asked again over their own card, nothing on it answered or being read, lose nothing and pass (F234:
+// "already decided" settled one of a box's two answers, and the box is asked again for the other). ids: the new card's
+// lines. Returns the refusal's words, or null.
+export function cardBusy(state, ids = null) {
+  const top = cardHeld(state)
+  if (top && top.kind === 'stepin' && top.mode !== 'closed') return `BMUZ engine: BMUZ's card ("${top.lines[0].header}") is up: its answer comes first, and no new card goes up until then. End your turn: their answer comes back with what to do.`
+  if (!cardHold(state)) return null
+  const c = cardBase(top)
+  const same = Array.isArray(ids) && c === top && JSON.stringify(c.lines.map(l => l.id)) === JSON.stringify(ids)
+  if (same && !c.answers.some(Boolean) && c.mode !== 'reading' && c.mode !== 'review') return null
+  const line = c.lines[c.i] || c.lines[0]
+  return `BMUZ engine: BMUZ's card ("${line.header}") still waits for the creative's answer${c.mode === 'closed' ? ' (they closed it; "bmuz go" brings it back)' : ''}: no new card goes up until it is answered. End your turn: their answer comes back with what to do.`
 }
 
-// The reworded box (F245 task 2): Claude's own question in place of the script's, with what the box checks still shown
-// as the script places it; header, options (labels and descriptions, in order) and "pick any" stay the script's, word
-// for word — the engine reads its answers by them (a "next, …" pick, a gate's approve, a line that follows), and no
-// code can check that reworded options mean the same. rendered = renderLine's box result. Returns { box } or { why }.
-export function rewordBox(rendered, reword) {
-  const w = String(reword ?? '').trim()
-  if (!w) return { why: 'BMUZ engine: "reword" is the question in your own words: naming and showing what it is about.' }
-  if (w.length > REWORD_MAX) return { why: `BMUZ engine: the reworded question is too long (${w.length} characters; at most ${REWORD_MAX}). Keep it to the question and what it is about: what the box checks is shown with it already.` }
-  const ask = rendered.ask ?? rendered.box.question
-  // (F245 fix 5: case, punctuation and the shown thing pasted in don't make new words)
-  const bare = s => plainWords(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
-  const own = rendered.show ? bare(w).replace(bare(rendered.show), ' ').replace(/\s+/g, ' ').trim() : bare(w)
-  if (own === bare(ask) || bare(w) === bare(rendered.box.question)) return { why: 'BMUZ engine: that is the script\'s question in the same words. They asked back because it didn\'t say what it is about: restating it won\'t help. Ask it your own way, naming and showing the thing.' }
-  const show = rendered.show || ''
-  const question = show && !plainWords(w).includes(plainWords(show)) ? withShown(w, show, rendered.showFirst) : w
-  return { box: { ...rendered.box, question } }
-}
 
 // The engine's message when a turn ends with a reply still unsorted. null once MAX_NUDGES are used.
 export function rulingNudge(step, reply, n = 0) {
@@ -1554,11 +1439,9 @@ export function judgeTool(p, state, call, opts = {}) {
   if (opts.auto && call.tool === 'AskUserQuestion') {
     return { allow: false, why: `BMUZ engine: auto run, nobody is here to answer. Don't ask: pick the sensible default, add {"question": "...", "picked": "..."} to the "asks" list in ${ENGINE_TOOL}'s result, and carry on.` }
   }
-  // F235 task 11: a step-in's own box (the research's "Does it change anything?" / "Ask again?", a bug's "how often"),
-  // handed out by the engine and asked exactly, may be asked at any moment: in a talk step, at a gate, between steps.
-  if (call.tool === 'AskUserQuestion' && !call.agentId && opts.stepInBox && !boxProblem([{ id: opts.stepInBox.id, n: 0, box: opts.stepInBox.box }], (call.input || {}).questions).why) {
-    return { allow: true, stepInBox: true }
-  }
+  // F247: BMUZ asks with its own card, in every BMUZ project, whatever the state (Muzzy 2026-12-14, on Claude's built-in
+  // box: "I'd rather just type directly to claude than use that current built-in box")
+  if (call.tool === 'AskUserQuestion') return { allow: false, why: ASK_REFUSAL }
   // F215: the creative may step in with a bug at any moment (between steps, at a gate, during a helper's run): the report
   // is a side trip that leaves the step's record as it was (the motor writes it through bugs.mjs).
   if (call.tool === BUG_TOOL && !call.agentId) return { allow: true }
@@ -1629,7 +1512,6 @@ export function judgeTool(p, state, call, opts = {}) {
   if (!step) return { allow: false, why: `BMUZ engine: no current step (state says ${state.current}); run /bmuz-doctor` }
   if (state.status === 'blocked') return { allow: false, why: `BMUZ engine: step ${step.id} is BLOCKED; nothing runs until the creative decides ("bmuz retry" for 2 more tries, or "bmuz undo" to go back)` }
   if (state.status === 'waiting') {
-    if (call.tool === 'AskUserQuestion') return { allow: true }
     return { allow: false, why: `BMUZ engine: waiting at gate "${step.id}" for the creative; no tools until they answer` }
   }
   if (call.agentId) {
@@ -1644,8 +1526,9 @@ export function judgeTool(p, state, call, opts = {}) {
   if (call.tool === 'Workflow' && step.kind === 'flow') {
     return { allow: true, rewriteWorkflow: true }
   }
-  // F232: every talk step with script lines may say them (the motor checks which).
-  if (call.tool === SAY_TOOL) return step.kind === 'talk' && step.lines ? { allow: true } : { allow: false, why: `BMUZ engine: step ${step.id} has no script lines to say` }
+  // F232: every talk step with script lines may say them (the motor checks which); F247: every talk step may ask with
+  // BMUZ's card ({"ask": […]}) and rule a reply, so the say tool is any talk step's (the motor refuses a line without a script)
+  if (call.tool === SAY_TOOL) return step.kind === 'talk' ? { allow: true } : { allow: false, why: `BMUZ engine: step ${step.id} is a ${step.kind} step: nothing to say` }
   if ((step.tools || []).includes(call.tool)) return { allow: true }
   return { allow: false, why: `BMUZ engine: step ${step.id} (${step.kind}) may use only ${(step.tools || []).join(', ') || 'no tools'}; ${call.tool} is out of order` }
 }
@@ -1776,6 +1659,7 @@ export function finish(state, step, result) {
     lastBox: null,
     reply: null, // (F245 fix 3: nor a reply waiting for its ruling, nor an ask-back — a wrap-up ends the step too)
     askedBack: null,
+    ...(state.card ? { card: cardFor(state.card, null) } : {}), // (F247 review fix 5: the step's card ends with it, open or closed)
     back: state.back && state.back.step === step.id ? null : state.back || null,
     current: null,
     status: 'idle',
@@ -1813,7 +1697,8 @@ export function undoTo(p, state, stepId) {
   if (i < 0) return { error: `"${stepId}" isn't a finished step; pick one of: ${state.finished.join(', ') || 'none yet'}` }
   const redo = state.finished.slice(i).reverse()
   const dropped = dropSteps(state, new Set(redo))
-  return { state: { ...dropped, againKept: {}, current: null, status: 'idle', startedAt: null, blocked: null }, redo }
+  // (F247 review fix 5: no card survives an undo — the next-stage offer neither: the stage isn't done any more)
+  return { state: { ...dropped, againKept: {}, current: null, status: 'idle', startedAt: null, blocked: null, ...(state.card ? { card: null } : {}) }, redo }
 }
 
 // The creative's "try again" on a BLOCKED step: the block is lifted and the step gets 2 fresh retries.
@@ -1831,7 +1716,9 @@ export function begin(state, step, now) {
   // (F245: a reply waiting for its ruling and a box asked back belong to their step; another step starts without them)
   const reply = state.reply && state.reply.step === step.id ? state.reply : null
   const askedBack = state.askedBack && state.askedBack.step === step.id ? state.askedBack : null
-  return { ...state, current: step.id, status, startedAt: now, said, ...(reply || state.reply ? { reply } : {}), ...(askedBack || state.askedBack ? { askedBack } : {}) }
+  // (F247 review fix 5: another step's card, left on record, never answers this one's questions)
+  const card = state.card ? cardFor(state.card, step.id) : undefined
+  return { ...state, current: step.id, status, startedAt: now, said, ...(reply || state.reply ? { reply } : {}), ...(askedBack || state.askedBack ? { askedBack } : {}), ...(state.card ? { card } : {}) }
 }
 
 // A talk step's "must" lines not handed out yet (state.said): step_done is refused, naming them, until each was said
@@ -1911,6 +1798,8 @@ export function isStalled(p, state, now, defaultMs, opts = {}) {
   if (opts.askOpen) return false
   // (a talk step with its ask for links open is waiting on the creative, not stalled; so is a sketch waiting for ➤ Send)
   if (askOpen(state) || sketchWaiting(state)) return false
+  // (F247: a step whose card waits for the creative — open, or closed for "bmuz go" — is waiting, not stalled)
+  if (cardHeld(state)) return false
   const step = stepById(p, state.current)
   const limit = (step && step.timeoutMs) || defaultMs
   const since = Math.max(state.startedAt, Number(state.activeAt) || 0)
@@ -2079,30 +1968,37 @@ export function parseScript(text) {
       // "header:" line; every question is a box now, so a free line's words move into the box as they were)
       let inQuestion = false
       for (const l of body.split('\n')) {
-        const more = inQuestion && !/^(header:|many:|show:|- )/.test(l)
+        const more = inQuestion && !/^(header:|many:|show:|pick:|why:|- )/.test(l)
         if (!more) inQuestion = false
         if (more) box.question = `${box.question}\n${l}`
         else if (/^\?\s/.test(l)) { box.question = l.slice(2).trim(); inQuestion = true }
         else if (/^header:\s*/.test(l)) box.header = l.replace(/^header:\s*/, '').trim()
         else if (/^many:\s*yes\s*$/.test(l)) box.many = true
+        // (F247: "pick: only" = a closed card, answered by its choices alone; "why:" = what "What's this for?" says)
+        else if (/^pick:\s*only\s*$/.test(l)) box.pickOnly = true
+        else if (/^why:/.test(l)) box.why = l.replace(/^why:\s*/, '').trim()
         // (F245, B014: a check box carries what it checks — "show: {lines}", its slots required — shown with the
         // question: above it when written before the "?" line, below it when after; kept as it is when the box is reworded)
         else if (/^show:/.test(l)) { box.show = l.replace(/^show:\s*/, '').trim(); box.showFirst = !box.question }
         else if (/^- /.test(l)) {
           const m = l.slice(2).match(/^(?:\[(if|each) (\w+)\]\s+)?(.*?)(?: — (.*))?$/)
-          box.options.push({ label: m[3].trim(), description: (m[4] || '').trim(), ...(m[1] ? { [m[1]]: m[2] } : {}) })
+          // (F247: a description that starts "hint:" makes the choice a way to answer by typing: the words after it are
+          // what the chat box's hint says; any other choice is a whole answer)
+          const desc = (m[4] || '').trim()
+          const hint = desc.match(/^hint:\s*(.*)$/)
+          box.options.push({ label: m[3].trim(), description: hint ? '' : desc, ...(hint ? { hint: hint[1].trim() } : {}), ...(m[1] ? { [m[1]]: m[2] } : {}) })
         } else if (!box.question && /^(done|try|todo):\s/.test(l)) {
           // (F236: the step card's parts, before the question: what just happened, what to open, the one thing to do)
           const k = l.match(/^(done|try|todo):/)[1]
           box.card = { ...(box.card || {}), [k]: l.slice(k.length + 1).trim() }
-        } else if (l.trim()) problems.push(`box "${cur.id}": the line "${l.slice(0, 60)}" isn't "done:", "try:", "todo:" (the card, before the question), "? question", "show:", "header:", "many: yes" or "- option"`)
+        } else if (l.trim()) problems.push(`box "${cur.id}": the line "${l.slice(0, 60)}" isn't "done:", "try:", "todo:" (the card, before the question), "? question", "show:", "header:", "many: yes", "pick: only", "why:" or "- option"`)
       }
       box.question = box.question.replace(/^\n+|\s+$/g, '')
       if (!box.question) problems.push(`box "${cur.id}" has no "? question" line`)
       if (box.show === '') problems.push(`box "${cur.id}": "show:" names nothing (the slot it shows, like "show: {lines}")`)
-      if (!box.header || box.header.length > 12) problems.push(`box "${cur.id}" needs a "header:" of 12 characters at most`)
+      if (!box.header || box.header.length > CARD_HEADER_MAX) problems.push(`box "${cur.id}" needs a "header:" of ${CARD_HEADER_MAX} characters at most`)
       if (!box.options.length) problems.push(`box "${cur.id}" has no options`)
-      if (box.options.filter(o => !o.if && !o.each).length > 4) problems.push(`box "${cur.id}" has more than 4 options`)
+      if (box.options.filter(o => !o.each).length > CARD_CHOICES_MAX) problems.push(`box "${cur.id}" has more than ${CARD_CHOICES_MAX} choices`)
       cur.box = box
     }
     lines[cur.id] = { id: cur.id, kind: cur.kind, added: cur.added, ...(cur.kind === 'box' ? { box: cur.box } : { text: cur.text }), ...(cur.card ? { card: cur.card } : {}) }
@@ -2120,7 +2016,290 @@ export function parseScript(text) {
     if (cur) cur.body.push(raw)
   }
   close()
-  return { lines, problems }
+  // (F247: the card rules; enforced once script.md is in the card format — CARD_RULES_ON — and always listed)
+  const out = { lines, problems }
+  out.cardProblems = cardLineProblems(out)
+  // (they are check-pipeline's to refuse, never the run's: a wording rule never stops a creative mid-stage)
+  return out
+}
+
+// ---- F247: BMUZ's own question card (Muzzy 2026-12-14, after 9 proof rounds) — the line format's rule ----
+// "any time you need an answer from the user, you have to give them the opportunity to actually type that in, and the
+// explanation/expectation should be clear" + "don't do multiple steps to get 1 piece of info". A card's choice is one of
+// two things, never a step: a WAY TO ANSWER BY TYPING ("- label — hint: what the chat box asks for": its number only
+// points the chat box's hint at it) or a WHOLE ANSWER (number + Enter answers with its label). A card with no typing
+// choice is closed ("pick: only"). The format, for the words' writer: docs/card-format.md.
+// CARD_RULES_ON: on since script.md is in the format (F247 task 3, Builder B): check-pipeline fails on a line that
+// breaks a rule. (Off, it only lists them.) A run never stops for one.
+export const CARD_RULES_ON = true
+export const CARD_HEADER_MAX = 24
+export const CARD_CHOICES_MAX = 9
+export const CARD_EACH_MAX = 20
+export const CARD_HINT_MAX = 70
+const TYPING_WORD = '(paste|type|write|enter|drop|give|share|send|tell)'
+const STAND_IN_LABEL = [
+  new RegExp(`\\b(i'?ll|i will|let me|i can|i want to)\\s+(just\\s+)?${TYPING_WORD}\\b`, 'i'),
+  /^\s*(paste|type|write|tell me)\b/i,
+  new RegExp(`\\b${TYPING_WORD}\\s+(it|them|that|the\\s+\\w+|a\\s+\\w+|my\\s+\\w+)\\s+(here|in|instead|next|below)\\b`, 'i'),
+  /\bin (my|your) own words\b/i,
+]
+const STAND_IN_DESC = [
+  /\b(paste|type|write|enter)\b[^.]*\b(in|into)\s+["'“‘]?(other|type something|the chat)\b/i,
+  new RegExp(`\\b(i'?ll|i will|let me)\\s+(just\\s+)?${TYPING_WORD}\\b`, 'i'),
+  /\bwhat I (share|paste|type|write|send) next\b/i,
+  /\b(tell|ask) me (what|which|how|why|where)\b/i,
+  /\bin (my|your) own words\b/i,
+]
+const BUILT_IN_STAND_IN = /^\s*(type something|chat about this|other|something else)\.?\s*$/i
+const NAMES_LINKS = /\b(paste|links?|urls?)\b/i
+const SAYS_NONE = /\b(no|never|without|nothing|none|not)\b/i
+export function cardLineProblems(script) {
+  const out = []
+  for (const l of Object.values((script && script.lines) || {})) {
+    if (l.kind !== 'box') continue
+    const at = `card "${l.id}"`
+    const opts = l.box.options || []
+    for (const o of opts) {
+      const label = String(o.label || '')
+      const desc = String(o.description || '')
+      if (BUILT_IN_STAND_IN.test(label)) { out.push(`${at}: "${label}" is Claude Code's built-in box talking; the card's chat box is where they type: drop it, or make it a way to answer by typing ("- Tell me — hint: Type …")`); continue }
+      if (o.hint !== undefined) {
+        if (!o.hint) out.push(`${at}: the choice "${label}" says "hint:" with nothing after it (what the chat box asks them to type)`)
+        else if (o.hint.length > CARD_HINT_MAX) out.push(`${at}: the hint of "${label}" is ${o.hint.length} characters; the chat box shows ${CARD_HINT_MAX} at most (one line)`)
+        continue
+      }
+      if (/^next\b/i.test(desc)) { out.push(`${at}: the choice "${label} — ${desc}" is a step (pick it, then type): make it a way to answer by typing, "- ${label} — hint: Type …"`); continue }
+      if (STAND_IN_LABEL.some(r => r.test(label)) || STAND_IN_DESC.some(r => r.test(desc))) { out.push(`${at}: the choice "${label}" stands in for typing but is a whole answer (picking it answers with nothing typed): make it "- ${label} — hint: Type …"`); continue }
+      if (NAMES_LINKS.test(`${label} ${desc}`) && !SAYS_NONE.test(`${label} ${desc}`)) out.push(`${at}: the choice "${label}" is about links or pasting, but is a whole answer (there is nowhere to paste): make it "- ${label} — hint: Paste links (Alt+V): …"`)
+    }
+    const typing = opts.filter(o => o.hint !== undefined)
+    if (l.box.pickOnly && typing.length) out.push(`${at}: "pick: only" with a way to answer by typing ("${typing[0].label}"): a closed card has none`)
+    if (!l.box.pickOnly && !typing.length) out.push(`${at}: no way to answer by typing: add one ("- Tell me — hint: Type …"), or mark it "pick: only" when its choices are the only answers`)
+  }
+  return out
+}
+
+// ---- F247 task 4: the card itself, drawn from the engine's own state (state.card in .bmuz/state.json) ----
+// Claude never copies a box: a box line said (or a gate, a step-in, the next-stage offer) opens state.card; the chat box
+// is the answer field; the prompt hook reads each typed message through cardInput. Nothing answers before Enter.
+// state.card = { step, kind: step | gate | stepin | offer, stepin?, lines: [{ id, key, question, header, parts, choices:
+// [{ n, label, description, hint? }], many, pickOnly, why, slots }], i, answers: [answer | null], mode: asking | reading
+// | review | closed, pointed: k | null, under? (the card a step-in covered) }.
+// An answer: { kind: 'pick', labels, more } | { kind: 'typed', text } | { kind: 'skip' }.
+// Muzzy's open question 2 (2026-12-14, the plan's pick): a choice + his words reads "<label> — <his words>". One place:
+export const CARD_JOIN = ' — '
+// Muzzy's open question 1 (the plan's pick): a one-question card answers on Enter (no summary); a group ends on the
+// summary and "Submit answers". One place:
+export const CARD_SUMMARY_FROM = 2
+// A "show:" longer than this doesn't fit above the chat box: Claude writes it in the chat and the card says so.
+export const CARD_SHOW_MAX = { chars: 600, lines: 10 }
+// What Claude is told when a box line put the card up.
+export const CARD_THEN = 'BMUZ\'s own card is up above the chat box: it asks this itself (the question, its choices, "What\'s this for?"), and the creative answers in the chat box. Write the "say" text if there is one, and nothing else: never the question, never the choices. Then end your turn; their answer comes back with what to do.'
+export const CARD_CLOSE = /^(close|cancel|stop|not now|close card)[.!]?$/i
+export const CARD_SUBMIT = /^(submit|send)( (my )?answers)?[.!]?$/i
+
+// The card's lines from renderLine's box results (the engine's own words). opts: { step, kind, stepin, slots }.
+export function cardFrom(rendered, opts = {}) {
+  const lines = (Array.isArray(rendered) ? rendered : []).filter(r => r && r.kind === 'box').map(r => {
+    const long = r.show && isLongShow(r.show)
+    return {
+      id: r.id,
+      key: boxKey(r),
+      question: long ? `${r.ask}\n(shown above, in the chat)` : r.box.question,
+      header: r.box.header,
+      parts: r.card || '',
+      choices: r.box.options.map((o, k) => ({ n: String(k + 1), label: o.label, description: o.description || '', ...(o.hint !== undefined ? { hint: o.hint } : {}) })),
+      many: !!r.box.multiSelect,
+      pickOnly: !!r.box.pickOnly,
+      why: r.box.why || opts.why || '',
+      slots: r.set ? shortSlots(r.set) : opts.slots || {},
+    }
+  })
+  if (!lines.length) return null
+  return { step: opts.step ?? null, kind: opts.kind || 'step', ...(opts.stepin ? { stepin: opts.stepin } : {}), lines, i: 0, answers: lines.map(() => null), mode: 'asking', pointed: firstTyping(lines[0]) }
+}
+// F247 (main's call 1, Muzzy 2026-12-14: "using the card the whole time is more powerful and guided"): a question the
+// script doesn't have (a craft note's own — discover, name) is a card too. Claude gives 1–3 of them with mcp__bmuz__say
+// {"ask": [{"question", "header", "hint"}]}; each is a typing-only card line (one choice: what the chat box asks for), and
+// the answer goes through the same F245 ruling. Returns { lines: renderLine-like box results } or { why }.
+export const ADHOC_MAX = 3
+// (main's call 3: one box line asked for each of a list of slot sets — scope ideas — is one card, up to 12 lines)
+export const CARD_SET_MAX = 12
+export const ADHOC_QUESTION_MAX = 300
+export function adHocLines(ask) {
+  const list = Array.isArray(ask) ? ask : ask && typeof ask === 'object' ? [ask] : []
+  const shape = '{"ask": [{"question": "…", "header": "a few words", "hint": "what to type, e.g. Type the game\'s name"}]}'
+  if (!list.length || list.length > ADHOC_MAX) return { why: `give 1 to ${ADHOC_MAX} questions: ${shape}` }
+  const lines = []
+  for (const [k, q] of list.entries()) {
+    const question = String((q && q.question) ?? '').trim()
+    const header = String((q && q.header) ?? '').trim()
+    const hint = String((q && q.hint) ?? '').trim()
+    const n = list.length > 1 ? `question ${k + 1}: ` : ''
+    if (!question) return { why: `${n}"question" is empty: ${shape}` }
+    if (question.length > ADHOC_QUESTION_MAX) return { why: `${n}the question is ${question.length} characters; a card's question is ${ADHOC_QUESTION_MAX} at most (say the long part first, in your reply)` }
+    if (!header || header.length > CARD_HEADER_MAX) return { why: `${n}"header" is the card's name: 1 to ${CARD_HEADER_MAX} characters ("${header}")` }
+    if (!hint || hint.length > CARD_HINT_MAX) return { why: `${n}"hint" is what the chat box asks for: 1 to ${CARD_HINT_MAX} characters, starting with what to do ("Type …", "Paste …")` }
+    const box = { question, header, multiSelect: false, options: [{ label: 'Type your answer', description: '', hint }] }
+    lines.push({ id: `ask.${k + 1}`, kind: 'box', ask: question, box, adHoc: true })
+  }
+  return { lines }
+}
+export const isLongShow = show => String(show).length > CARD_SHOW_MAX.chars || String(show).split('\n').length > CARD_SHOW_MAX.lines
+const firstTyping = line => { const k = (line && line.choices || []).findIndex(c => c.hint !== undefined); return k < 0 ? null : k }
+
+// The card the creative can answer now (not closed), or null. A step's card belongs to the step running now; a gate's
+// to the gate that waits; a step-in's and the next-stage offer's to no step.
+export function cardOpen(state) {
+  const c = cardHeld(state)
+  return c && c.mode !== 'closed' ? c : null
+}
+// The card on record, open or closed (closed: "bmuz go" reopens it), when it still belongs where the run is.
+export function cardHeld(state) {
+  const c = state && state.card
+  if (!c || !Array.isArray(c.lines) || !c.lines.length) return null
+  if (c.kind === 'stepin' || c.kind === 'offer') return c
+  return c.step && c.step === state.current ? c : null
+}
+// A state read at start-up (F247): what the old question box left goes — boxes handed to Claude, a "next, …" wait, an
+// ask-back waiting for a reword, a box opened as "Chat about this" — so the step asks again with the card; a step-in's card
+// (its moment is gone) gives back the card it covered; a finished card goes.
+export function cardLoad(state) {
+  if (!state || typeof state !== 'object') return state
+  const { boxes, waitFor, askedBack, ...rest } = state
+  let card = rest.card || null
+  while (card && (card.kind === 'stepin' || card.mode === 'done')) card = card.under || null
+  if (rest.ask && rest.ask.box) rest.ask = null
+  if (rest.card !== undefined) rest.card = card
+  return rest
+}
+
+// Lines not answered yet (a skip counts as answered for now: the creative chose it).
+export const cardLeft = card => (card && Array.isArray(card.answers) ? card.answers.filter(a => !a).length : 0)
+
+// One answer into the card; the card moves to the next open line, or to review (a group), or is done (one question).
+export function cardAnswer(card, i, answer) {
+  const answers = [...card.answers]
+  answers[i] = answer
+  const nextOpen = answers.findIndex((a, k) => k > i && !a)
+  const firstOpen = answers.findIndex(a => !a)
+  const at = nextOpen >= 0 ? nextOpen : firstOpen
+  if (at >= 0) return { ...card, answers, i: at, mode: 'asking', pointed: firstTyping(card.lines[at]) }
+  return { ...card, answers, mode: card.lines.length >= CARD_SUMMARY_FROM ? 'review' : 'done', pointed: null }
+}
+
+// F234 + F247: "already decided" settled a card's question (the decided tool wrote it down): that line counts as
+// answered with those words. Returns the card (the same one when the line isn't open on it), or null when nothing is left.
+export function cardSettle(card, lineId, text) {
+  if (!card) return card
+  const k = card.lines.findIndex((l, j) => l.id === lineId && !card.answers[j])
+  if (k < 0) return card
+  const c = cardAnswer(card, k, { kind: 'typed', text: String(text ?? '') })
+  return c.mode === 'done' ? null : c
+}
+
+// One typed message, read against the open card. Returns { card, act }: act.type is
+// pass (not the card's: a /command, "bmuz …", nothing open, empty) · close · skip · point · pick · typed · submit ·
+// change · chat (typed while it is reading an answer or showing the summary: plain chat, the card stays).
+// Nothing answers before Enter, so every act comes from one whole typed message.
+export function cardInput(card, text) {
+  const t = String(text ?? '').trim()
+  if (!card || card.mode === 'closed' || card.mode === 'done' || !t || t.startsWith('/') || /^bmuz\b/i.test(t)) return { card, act: { type: 'pass' } }
+  if (CARD_CLOSE.test(t)) return { card: { ...card, mode: 'closed' }, act: { type: 'close' } }
+  if (card.mode === 'review') {
+    if (CARD_SUBMIT.test(t)) return { card, act: { type: 'submit' } }
+    const ch = t.match(/^change\s+(\d{1,2})$/i)
+    const i = ch ? Number(ch[1]) - 1 : -1
+    if (ch && card.lines[i]) return { card: { ...card, mode: 'asking', i, pointed: firstTyping(card.lines[i]) }, act: { type: 'change', i } }
+    return { card, act: { type: 'chat' } }
+  }
+  if (card.mode === 'reading') return { card, act: { type: 'chat' } }
+  const i = card.i
+  const line = card.lines[i]
+  if (t === '0') return { card: cardAnswer(card, i, { kind: 'skip' }), act: { type: 'skip', i, line: line.id } }
+  // (review fix 4: their words go in through the typing choice pointed at — the first, from the start — and say which)
+  const k0 = card.pointed !== null && card.pointed !== undefined ? card.pointed : firstTyping(line)
+  const pointedLabel = k0 !== null && line.choices[k0] && line.choices[k0].hint !== undefined ? line.choices[k0].label : null
+  const own = extra => (line.pickOnly ? { card, act: { type: 'chat' } } : { card: { ...card, mode: 'reading' }, act: { type: 'typed', i, line: line.id, text: t, ...(pointedLabel ? { choice: pointedLabel } : {}), ...extra } })
+  const hasTyping = line.choices.some(c => c.hint !== undefined)
+  // (Claude's own question — one typing choice, nothing else — takes every message as its answer: "1" is one player)
+  if (hasTyping && line.choices.length === 1) return own()
+  const read = readNumber(t, !!line.many)
+  if (!read) return own()
+  const chosen = read.ks.map(k => line.choices[k])
+  // (a number that is no choice — "3 players" on a two-choice card — is their words)
+  if (!chosen.length || !chosen.every(Boolean)) return own()
+  const typing = chosen.length === 1 && chosen[0].hint !== undefined
+  if (!typing && !chosen.every(c => c.hint === undefined)) return own()
+  const pick = more => {
+    const answer = { kind: 'pick', labels: chosen.map(c => c.label), ...(more ? { more } : {}) }
+    return { card: cardAnswer(card, i, answer), act: { type: 'pick', i, line: line.id, answer } }
+  }
+  if (read.how === 'bare') return typing ? { card: { ...card, pointed: read.ks[0] }, act: { type: 'point', k: read.ks[0] } } : pick('')
+  if (read.how === 'clear') return typing ? { card: { ...card, mode: 'reading' }, act: { type: 'typed', i, line: line.id, text: read.more, choice: chosen[0].label } } : pick(read.more)
+  // A number + plain words: "2 players race a rising tide" is choice 2 with words, or their own words. With a way to answer
+  // by typing on the card, Claude rules which (F245), both readings named; on a pick-only card it is the pick.
+  if (!hasTyping) return pick(read.more)
+  return own({ numbered: { k: read.ks[0], labels: chosen.map(c => c.label), typing, more: read.more } })
+}
+// F247 review fix 1: a leading number, read. Returns null (no number answer: "2-player", "1st", "3d", "2026", a list
+// typed one per line, "2, 3" on a single-choice card) or { ks, how, more }: how is "bare" (the numbers alone), "clear"
+// (a separator — ":" ")" "," "—" "–" — then words) or "plain" (a space, or "2." as on a numbered answer, then words).
+const NUM_LIST = /^\s*\d{1,2}[.)]\s/
+export function readNumber(text, many = false) {
+  const t = String(text ?? '').trim()
+  if (t.split('\n').filter(l => NUM_LIST.test(l)).length >= 2) return null
+  const nums = many ? '(\\d{1,2}(?:(?:\\s*,\\s*|\\s+)\\d{1,2})*)' : '(\\d{1,2})'
+  const ks = s => s.split(/[\s,]+/).filter(Boolean).map(n => Number(n) - 1)
+  let m = t.match(new RegExp(`^${nums}$`))
+  if (m) return { ks: ks(m[1]), how: 'bare', more: '' }
+  m = t.match(new RegExp(`^${nums}\\s*(?::|\\)|,|—|–)\\s*(?!\\d)(\\S[\\s\\S]*)$`))
+  if (m) return { ks: ks(m[1]), how: 'clear', more: m[2].trim() }
+  m = t.match(new RegExp(`^${nums}\\.?\\s+(?!\\d)(\\S[\\s\\S]*)$`))
+  if (m) return { ks: ks(m[1]), how: 'plain', more: m[2].trim() }
+  return null
+}
+
+// What an answer reads as: the picked labels (+ " — his words"), the typed words, or the skip.
+export function cardShown(answer) {
+  if (!answer) return ''
+  if (answer.kind === 'skip') return '(skipped for now)'
+  if (answer.kind === 'typed') return String(answer.text)
+  return `${answer.labels.join(', ')}${answer.more ? `${CARD_JOIN}${answer.more}` : ''}`
+}
+// The journal's answer text for a pick, in the shape scripts read ("<question>"="<label>", deliver.mjs boxPick):
+// his added words go in the journal's "more", never inside the quotes.
+export function cardAnswerText(line, answer) {
+  if (!answer || answer.kind !== 'pick') return String(answer && answer.text || '')
+  return `"${line.question}"="${answer.labels.join(', ')}"`
+}
+// The summary rows of a group: [{ i, header, shown }].
+export function cardSummary(card) {
+  return card.lines.map((l, i) => ({ i, header: l.header, shown: cardShown(card.answers[i]) }))
+}
+// The receipt: the creative's answer as their own message in the chat. One question: the answer itself; a group:
+// "My answers:" and one row each.
+export function cardReceipt(card) {
+  if (card.lines.length < CARD_SUMMARY_FROM) return cardShown(card.answers[0]) || '(skipped for now)'
+  return ['My answers:', ...cardSummary(card).map(r => `• ${r.header}: ${r.shown || '(no answer)'}`)].join('\n')
+}
+// The chat box's hint while the card is up (null: Claude Code's own).
+export function cardPlaceholder(card) {
+  if (!card || card.mode === 'closed' || card.mode === 'done') return null
+  if (card.mode === 'reading') return 'Claude is reading your answer…'
+  if (card.mode === 'review') return 'Type "submit" (or click Submit answers), then Enter'
+  const line = card.lines[card.i]
+  const c = card.pointed !== null && card.pointed !== undefined ? line.choices[card.pointed] : null
+  if (c && c.hint !== undefined) return c.hint
+  return line.many ? 'Type the numbers ("1 3"), and more words if you like, then Enter' : 'Type a number (and more words if you like), then Enter'
+}
+// What Claude is told beside a card's answer that needs no ruling (a choice of the script's own, a skip).
+export function cardNote(card, line, answer, then) {
+  const shown = cardShown(answer)
+  const what = answer.kind === 'skip' ? 'skipped it for now (nothing stored)' : `picked "${shown}" (stored as their answer: one of the script's own choices, no ruling needed)`
+  return `BMUZ engine: the creative answered BMUZ's card "${line.header}" (line "${line.id}"): they ${what}.${then ? ` ${then}` : ''}`
+    // (F247: a choice picked at the ask for links says what it means for their material, as a typed answer does)
+    + (line.id === LINKS_LINE && answer.kind !== 'skip' ? ` ${answerNote({ line: LINKS_LINE }, shown)}` : '')
 }
 
 const filled = v => v !== undefined && v !== null && v !== false && !(typeof v === 'string' && !v.trim()) && !(Array.isArray(v) && !v.length)
@@ -2248,12 +2427,15 @@ export function renderLine(script, id, slots = {}) {
       const ctxSlots = it && typeof it === 'object' ? { ...s, ...it } : it !== null ? { ...s, '.': it } : s
       const lab = fillTemplate(o.label.replace(/\{\.\}/g, it !== null && typeof it !== 'object' ? String(it) : '{.}'), ctxSlots, nested)
       const desc = fillTemplate(o.description, ctxSlots, nested)
-      const miss = [...(lab.missing || []), ...(desc.missing || [])]
+      const hint = o.hint !== undefined ? fillTemplate(o.hint, ctxSlots, nested) : null
+      const miss = [...(lab.missing || []), ...(desc.missing || []), ...((hint && hint.missing) || [])]
       if (miss.length) return { error: `box "${id}" needs ${[...new Set(miss)].map(n => `{${n}}`).join(', ')} for its options` }
-      options.push({ label: lab.text.trim(), description: desc.text.trim() })
+      options.push({ label: lab.text.trim(), description: desc.text.trim(), ...(hint ? { hint: hint.text.trim() } : {}) })
     }
   }
-  if (options.length < 2 || options.length > 4) return { error: `box "${id}" would have ${options.length} option${options.length === 1 ? '' : 's'}; a question box takes 2 to 4 (give at most ${Math.max(0, 4 - line.box.options.filter(o => !o.each && !o.if).length)} items)` }
+  // (F247: a card takes 1–9 choices, up to 20 when a list makes them — Ideate's seven UI styles, sketch lists)
+  const most = line.box.options.some(o => o.each) ? CARD_EACH_MAX : CARD_CHOICES_MAX
+  if (options.length < 1 || options.length > most) return { error: `box "${id}" would have ${options.length} choice${options.length === 1 ? '' : 's'}; a card takes 1 to ${most} (give at most ${Math.max(0, most - line.box.options.filter(o => !o.each && !o.if).length)} items)` }
   // F235 task 9 (live look 4: four scope boxes, four tabs all "Scope"): a header may carry a slot ("header: {idea}"),
   // filled and cut to fit the tab (boxHeader)
   const h = fillTemplate(line.box.header, s, nested)
@@ -2262,7 +2444,7 @@ export function renderLine(script, id, slots = {}) {
   if (card && card.missing) return { error: `box "${id}" needs ${card.missing.map(n => `{${n}}`).join(', ')} in "slots" (its card)` }
   const ask = q.text.trim()
   const show = shown ? shown.text.trim() : ''
-  return { id, kind: 'box', box: { question: withShown(ask, show, line.box.showFirst), header: boxHeader(h.text), multiSelect: line.box.many, options }, ...(card && card.text ? { card: card.text } : {}), ...(show ? { ask, show, showFirst: !!line.box.showFirst } : {}) }
+  return { id, kind: 'box', box: { question: withShown(ask, show, line.box.showFirst), header: boxHeader(h.text), multiSelect: line.box.many, options, ...(line.box.pickOnly ? { pickOnly: true } : {}), ...(line.box.why ? { why: line.box.why } : {}) }, ...(card && card.text ? { card: card.text } : {}), ...(show ? { ask, show, showFirst: !!line.box.showFirst } : {}) }
 }
 
 // (F245) A box's question with what it checks: above it or below it, as the script writes it.
@@ -2292,9 +2474,9 @@ function renderStepCard(parts, s, nested) {
   return missing.length ? { missing: [...new Set(missing)] } : { text: out.join('\n') }
 }
 
-// A question box's tab: AskUserQuestion takes 12 characters at most. Whole words while they fit ("Online play with
-// friends" → "Online play", "Traps variant (face-down…)" → "Traps"); a first word longer than 12 is cut.
-export const HEADER_MAX = 12
+// A card's name in its step row (F247: 24 characters at most; AskUserQuestion's tab took 12). Whole words while they
+// fit ("Traps variant (face-down Trap cards)" → "Traps variant face-down"); a first word longer than that is cut.
+export const HEADER_MAX = CARD_HEADER_MAX
 export function boxHeader(text) {
   const words = String(text || '').replace(/[()[\]{}"“”]/g, ' ').trim().split(/\s+/).filter(Boolean)
   let out = ''
@@ -2321,31 +2503,6 @@ export function unsaid(said, turn) {
   return (Array.isArray(said) ? said : []).filter(l => l && l.text && !have.includes(plainWords(l.text)))
 }
 
-// Does a question box match the script's? pending = the boxes the engine handed out ({ id, box }); questions =
-// AskUserQuestion's input.questions. Returns { used: [ids] } or { why } in plain words.
-export function boxProblem(pending, questions) {
-  const qs = Array.isArray(questions) ? questions : []
-  if (!qs.length) return { why: 'BMUZ engine: the question box has no questions.' }
-  const used = []
-  for (const q of qs) {
-    const p = (pending || []).find(b => !used.includes(b.id + '#' + b.n) && plainWords(b.box.question) === plainWords(q && q.question))
-    if (!p) {
-      const want = (pending || []).filter(b => !used.includes(b.id + '#' + b.n))
-      return { why: want.length
-        ? `BMUZ engine: the question "${String(q && q.question).slice(0, 120)}" isn't the script's. Ask exactly the box the engine gave you: ${JSON.stringify(want[0].box)}`
-        : `BMUZ engine: every question box in this step comes from the script: call ${SAY_TOOL} with the box's line id first, then ask exactly the box it returns. (To ask it in your own words, the creative must have asked back on it: rule their reply "asked back", then say the line with "reword".)` }
-    }
-    const labels = (q.options || []).map(o => plainWords(o && o.label))
-    const descs = (q.options || []).map(o => plainWords(o && o.description))
-    const wantLabels = p.box.options.map(o => plainWords(o.label))
-    const wantDescs = p.box.options.map(o => plainWords(o.description))
-    if (JSON.stringify(labels) !== JSON.stringify(wantLabels) || wantDescs.some((d, i) => d && d !== descs[i]) || !!q.multiSelect !== !!p.box.multiSelect) {
-      return { why: `BMUZ engine: the box "${p.box.question.slice(0, 80)}" must have exactly the script's options, in order, with their descriptions${p.box.multiSelect ? ' (pick any: multiSelect true)' : ''}: ${JSON.stringify(p.box)}` }
-    }
-    used.push(p.id + '#' + p.n)
-  }
-  return { used }
-}
 
 // What is wrong with a pipeline's script lines (empty = fine): every step's "lines" and "opening" are lines of the
 // script, an opening is among the step's lines, a gate's "line" is a box whose "approve" is one of its options but
@@ -2404,7 +2561,7 @@ export function freeQuestionProblems(p, script) {
       const l = script.lines[id]
       if (!l || l.kind === 'box' || !asksSomething(l)) continue
       if (l.kind === 'say' && pool) continue
-      out.push(`step "${s.id}": the line "${id}" asks something but is a "${l.kind}" line: every question is a box (2–4 options that are real answers; "Type something." and "Chat about this" are added by Claude Code)`)
+      out.push(`step "${s.id}": the line "${id}" asks something but is a "${l.kind}" line: every question is a box line (BMUZ's card: 1–9 choices, a way to answer by typing as a choice with its "hint:" — docs/card-format.md)`)
     }
     // (an opening is said in one call, and a box covers long words above it: a long opening line can't open with a box
     // after it — Ideate's welcome is shown by the engine, then the box is asked)
@@ -2580,32 +2737,12 @@ export function stepInQuestionProblems(script) {
   for (const id of STEP_IN_LINES) {
     const l = script && script.lines && script.lines[id]
     if (!l) out.push(`the engine's step-in line "${id}" isn't in the script (plugin/script.md)`)
-    else if (l.kind !== 'box' && asksSomething(l)) out.push(`the engine's step-in line "${id}" asks something but is a "${l.kind}" line: every question is a box (2–4 options that are real answers; "Type something." and "Chat about this" are added by Claude Code)`)
+    else if (l.kind !== 'box' && asksSomething(l)) out.push(`the engine's step-in line "${id}" asks something but is a "${l.kind}" line: every question is a box line (BMUZ's card: 1–9 choices, a way to answer by typing as a choice with its "hint:" — docs/card-format.md)`)
   }
   return out
 }
 
-// What was picked in a question box: { option: its index, or -1 for their own typed words, text }. Claude Code answers
-// 'User has answered your questions: "<question>"="<answer>". You can now continue…': the answer is read after the
-// question's closing '"=", up to the last quote (the question and the answer may both hold quotes).
-export function boxPick(box, res) {
-  const t = answerText(res)
-  const i = t.indexOf('"="')
-  let text = t
-  if (i >= 0) {
-    const rest = t.slice(i + 3)
-    const j = rest.lastIndexOf('"')
-    text = j >= 0 ? rest.slice(0, j) : rest
-  }
-  text = text.trim()
-  const option = ((box && box.options) || []).findIndex(o => plainWords(o.label) === plainWords(text) || plainWords(`${o.label} — ${o.description}`) === plainWords(text))
-  return { option, text }
-}
 
-// The words Claude gets with a step-in box (said by the engine, not a step's script call)
-export function stepInBoxWords(box) {
-  return `Call AskUserQuestion now with exactly this box — the same question, header, options (label and description) and multiSelect, in this order — with nothing written before it: ${JSON.stringify(box)}`
-}
 
 // What Claude is told beside the answer to research.lost's "Ask again?" box. pick = boxPick's.
 export function stepInAnswerNote(id, slots, pick) {
@@ -2626,7 +2763,7 @@ export function gateWords(step, script, vars = {}) {
 }
 
 // Every live talk step with script lines is told this, in place of ASK_RULE.
-export const SCRIPT_RULE = `The script: this step's fixed lines are BMUZ's own words, word for word, from its script. Never write one yourself and never reword one. To say a line, call ${SAY_TOOL} with {"line": "<id>", "slots": {…}} (a list of ids says several at once); it returns the exact words and what to do next. A line with an {example} slot gets one or two short examples from THIS game's own parts, and a list slot is a JSON list (bullet points), never a run of semicolons. Every question is a question box (F235): a "box" line returns the box to ask with AskUserQuestion, exactly as given (the engine refuses any other box). Claude Code adds "Type something." for a short typed answer and "Chat about this" for a long or pasted one; when they pick "Chat about this", the engine tells you what to write and takes their next chat message as the answer. A box that comes back with a "say" beside it (a step card: Done · Try it · Your to-do, F236): write that text exactly, then ask the box, in the same message. An option that says "next, tell me …" picked: call ${SAY_TOOL} {"wait": true} and end your turn; their next message says it (a wait says what it waits for, so it is refused when nothing they picked says "next, …"). An option "Show me your take" picked: draft it from the game so far (your reading, never quoted as their words) and show it; where the step has a box to check it (any.keep, a "… ok" box), ask that box, else carry on with it. (A "free" line, where one is left, is your whole reply, then end your turn; the creative's next chat message is the answer.) Between lines you may add one short sentence of your own only where the script has nothing to say (an example, a pointer to their own words); never a question in plain text. If the creative closes a box without an answer, write ONE short line: "Nothing came through. Paste it as your next message, or say carry on." and end your turn. Judge every reply first (F245): the script fixes WHAT must be settled, not the words it is asked in. A picked option is an answer; a reply in their own words (typed in the box, after "Chat about this", or as their next message) comes back unsorted, and nothing is stored until you rule it with ${SAY_TOOL} {"ruling": "answer" | "correction" | "asked back"} — asked back is a question back, "I don't understand", "what am I answering?": it answers nothing. Then rethink: they couldn't tell what you were asking. For a box, ask the same line again reworded — {"line": "<id>", "slots": {…}, "reword": "<your own question>"} (it may ride on the ruling's call): name and show the thing it is about; the options and what the box shows stay the script's. Never the same words restated. For a free question or a wait, answer them in your own words, short, and end your turn: it stays open.`
+export const SCRIPT_RULE = `The script: this step's fixed lines are BMUZ's own words, word for word, from its script. Never write one yourself and never reword one. To say a line, call ${SAY_TOOL} with {"line": "<id>", "slots": {…}} (a list of ids says several at once); it returns the exact words and what to do next. A line with an {example} slot gets one or two short examples from THIS game's own parts, and a list slot is a JSON list (bullet points), never a run of semicolons. Every question is BMUZ's own card (F247): a "box" line puts the card up above the chat box, drawn by the engine from the script — its question, its choices, "What's this for?" — and the creative answers in the chat box. Write nothing of it (never the question, never the choices) and end your turn; AskUserQuestion is refused. Several box lines in one call are one card with a summary and "Submit answers". Their answer comes back with what to do: a choice of the script's own is stored at once (its words, and any words they added after its number); an answer in their own words comes back unsorted, and nothing is stored until you rule it with ${SAY_TOOL} {"ruling": "answer" | "correction" | "asked back"} — asked back is a question back, "I don't understand", "what am I answering?": it answers nothing, the card stays up on that question, and you answer them in your own words, short, showing the thing it is about, then end your turn (the card keeps the script's words; never restate them). A choice "Show me your take": draft it from the game so far (your reading, never quoted as their words) and show it; where the step has a card to check it (any.keep, a \"… ok\" line), say that line, else carry on with it. (A "free" line, where one is left, is your whole reply, then end your turn; the creative's next chat message is the answer.) Between lines you may add one short sentence of your own only where the script has nothing to say (an example, a pointer to their own words); never a question in plain text. If the creative closes the card, it is kept: their next message is plain chat (reply to it); \"bmuz go\" brings the card back.`
 
 // The step's lines as its prompt lists them: id, kind, slots and the first words.
 export function linesList(script, ids) {
@@ -2642,8 +2779,8 @@ export function linesList(script, ids) {
 // What Claude is told to do with a line it asked for (the say tool's answer). auto = nobody can answer.
 export function sayNext(r, auto, last = false) {
   if (r.kind === 'box') return auto
-    ? 'Auto run: nobody can answer the box. Take the creative\'s answer from the test answers (or the sensible default, listed in "asks") and carry on; don\'t call AskUserQuestion.'
-    : 'Call AskUserQuestion now with exactly this box: the same question, header, options (label and description) and multiSelect, in this order. Nothing else written before it beyond one short line.'
+    ? 'Auto run: nobody can answer the card. Take the creative\'s answer from the test answers (or the sensible default, listed in "asks") and carry on.'
+    : CARD_THEN
   if (r.kind === 'free') return auto
     ? 'Auto run: write exactly the "say" text now, as text in your reply before any other tool call; then take the creative\'s answer from the test answers (or the sensible default, listed in "asks") and carry on in this turn.'
     : 'Write exactly the "say" text as your whole reply — nothing before or after it, no question box — and end your turn. The creative\'s next chat message is the answer.'
@@ -2672,37 +2809,7 @@ export function unsaidNudge(step, lines, n = 0, opts = {}) {
   return `BMUZ engine — this message comes from the BMUZ engine, not the creative (step "${step.id}"). The script line${missing.length > 1 ? 's' : ''} ${missing.map(l => `"${l.id}"`).join(', ')} ${missing.length > 1 ? 'were' : 'was'} not written word for word. ${tail}:\n\n${lines.map(l => l.text).join('\n\n')}`
 }
 
-// (F233 6d) The script line every free question ends with: "Type your answer below." (the question is right above it)
-export const TYPE_LINE = 'any.type'
 
-// ---- F236 task 2: no bare wait (Sirius Smugglers Design, 2026-11-15: after "Yes, keep what it showed — paste your values
-// if you have them" BMUZ said only "Type your answer below.", and Muzzy asked "my answer to what?") ----
-// A {"wait": true} is the script's to-do line, naming what it waits for: the "next, …" words of the option the creative
-// just picked ("Partly, try another way — next, tell me what to change" → "**Your to-do:** tell me what to change, in
-// your next message."). Nothing picked that says what: no wait (the say tool refuses it).
-export const WAIT_LINE = 'any.wait'
-export function waitWhat(description) {
-  const m = String(description || '').trim().match(/^next,\s+(.+)$/i)
-  if (!m) return null
-  let w = m[1].trim().replace(/[.]+$/, '')
-  // ("next, I'll show the eight to pick from": BMUZ shows the next thing itself — nothing to wait for)
-  if (/^I'll show\b/i.test(w)) return null
-  if (/^in your own words$/i.test(w)) return 'write it in your own words'
-  return w.replace(/^I'll\s+/i, '')
-}
-// The wait words of the option picked in a box answer (Claude Code: '"<question>"="<label>"'), the last one if the call
-// asked several; null when what was picked (or typed) doesn't lead to a wait. boxes = the script boxes asked.
-export function nextPick(boxes, answer) {
-  const t = String(answer || '')
-  let out = null
-  for (const b of Array.isArray(boxes) ? boxes : []) {
-    for (const o of (b && b.box && b.box.options) || []) {
-      const what = waitWhat(o.description)
-      if (what && (t.includes(`="${o.label}"`) || t.includes(`="${o.label} — `))) out = what
-    }
-  }
-  return out
-}
 // F236 task 3: a box's short slots, kept to pair a line that "follows" it ({"sketch": "S01"}); and do two calls agree on
 // every slot both gave?
 export function shortSlots(slots) {
@@ -2718,31 +2825,13 @@ export function sameShared(a, b) {
   return Object.keys(x).filter(k => k in y).every(k => x[k].trim() === y[k].trim())
 }
 
-// What breaks the rule in the script (check-pipeline runs it): the wait line must have its {what}; an option whose words
-// ask them to type, paste or tell something later must say "next, …" (then the wait knows what it waits for).
-const LATER = /\b(paste|tell me|type|send|write)\b/i
-export function waitProblems(script) {
-  const out = []
-  const w = script && script.lines && script.lines[WAIT_LINE]
-  if (!w) out.push(`the wait line "${WAIT_LINE}" isn't in the script (plugin/script.md)`)
-  else if (!/\{what\}/.test(String(w.text || ''))) out.push(`"${WAIT_LINE}" must say what it waits for: a {what} slot (the "next, …" words of the option picked)`)
-  for (const l of Object.values((script && script.lines) || {})) {
-    if (l.kind !== 'box') continue
-    for (const o of l.box.options) {
-      if (LATER.test(o.description) && !/^next,/i.test(o.description.trim())) {
-        out.push(`box "${l.id}", option "${o.label}": its words ask them to type or paste something later ("${o.description}"); say "next, …" so the wait says what it waits for`)
-      }
-    }
-  }
-  return out
-}
 
 // (F234 task 6, review fix from F233 task 8) The open free question, written again last by the turn-end correction —
 // without repeating a line: a {"wait": true} ask is the wait line itself (any.wait), and the lines already
 // in the correction (missing) are taken out of the question's text (a heading said in the same call as the question).
 export function againLines(missing, ask, stepId) {
   if (!ask || ask.step !== stepId || !ask.text) return []
-  const id = ask.line === 'wait' ? WAIT_LINE : ask.line
+  const id = ask.line
   if (missing.some(l => l.id === id)) return []
   let text = String(ask.text)
   for (const l of missing) if (l.text && text.includes(l.text)) text = text.replace(l.text, '')
@@ -2836,7 +2925,7 @@ export const BUG_LEVELS = 'P0 = a crash, the game can\'t go on, data lost, or th
 export const FIX_NOW = ['P0', 'blocks', 'quick']
 
 // Every talk step is told this, live or auto, so a step-in is never mistaken for the step's own answer.
-export const STEP_IN_RULE = `Stepping in: if the creative says something is broken (a bug, in their own words or "bmuz bug …"), that is a side trip, not an answer to this step. Report it with ${BUG_TOOL}: {"title": "a few words", "level": "P0".."P3", "steps": [...], "expected": "...", "actual": "...", "often": "..."} (${BUG_LEVELS}). Ask at most one question first, and only if something essential is missing: ${BUG_TOOL} {"ask": true} hands you the box. Fix now only for a P0, a bug that blocks this step, or a minutes-long fix in code being changed right now: add "now": "P0" | "blocks" | "quick". Write the line it returns word for word, then carry on with this step exactly where it was (its record is kept).`
+export const STEP_IN_RULE = `Stepping in: if the creative says something is broken (a bug, in their own words or "bmuz bug …"), that is a side trip, not an answer to this step. Report it with ${BUG_TOOL}: {"title": "a few words", "level": "P0".."P3", "steps": [...], "expected": "...", "actual": "...", "often": "..."} (${BUG_LEVELS}). Ask at most one question first, and only if something essential is missing: ${BUG_TOOL} {"ask": true} puts BMUZ's card up (write nothing of it; end your turn). Fix now only for a P0, a bug that blocks this step, or a minutes-long fix in code being changed right now: add "now": "P0" | "blocks" | "quick". Write the line it returns word for word, then carry on with this step exactly where it was (its record is kept).`
 
 // A plain message that may report something broken (a hint only: Claude judges whether it is a bug). Not "wrong":
 // Ideate's "What did I get wrong?" is answered with it, and that is a correction, not a bug.
@@ -2873,7 +2962,7 @@ export function bugCommand(text) {
 // What Claude is told beside a step-in (prompt context, the creative never sees it). typed = "bmuz bug <words>".
 export function stepInNote(words, { typed = false, auto = false } = {}) {
   const head = typed ? `BMUZ engine: the creative stepped in to report a bug: "${String(words).slice(0, 400)}".` : 'BMUZ engine: if this message reports something broken, it is a step-in, not an answer to the step.'
-  return `${head} Report it with ${BUG_TOOL} (title, level, steps, expected, actual, how often; ${BUG_LEVELS}).${auto ? ' Auto run: ask nothing.' : ` Ask at most one question first, only if something essential is missing (${BUG_TOOL} {"ask": true} hands you the box).`} Add "now": "P0" | "blocks" | "quick" only for a P0, a bug that blocks the current step, or a minutes-long fix in code being changed right now. Write the line it returns word for word, then carry on where you were.`
+  return `${head} Report it with ${BUG_TOOL} (title, level, steps, expected, actual, how often; ${BUG_LEVELS}).${auto ? ' Auto run: ask nothing.' : ` Ask at most one question first, only if something essential is missing (${BUG_TOOL} {"ask": true} puts BMUZ's card up: write nothing of it, end your turn).`} Add "now": "P0" | "blocks" | "quick" only for a P0, a bug that blocks the current step, or a minutes-long fix in code being changed right now. Write the line it returns word for word, then carry on where you were.`
 }
 
 // The current sprint's feature, from a BMUZ SPRINT.md ("## F07 … Weather cards" with a task still open): "F07", or null.

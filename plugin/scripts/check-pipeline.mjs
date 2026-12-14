@@ -1,6 +1,7 @@
 // Checks pipeline files before they ship: the same check the engine runs at session start,
 // plus that every file a pipeline names exists in the plugin.
 // node plugin/scripts/check-pipeline.mjs [pipeline.json ...]   (no files = every file in plugin/pipelines/)
+// --card: lists each script line that breaks the F247 card format while it isn't enforced yet
 // Prints each problem in plain words; exits 1 if there are any.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -59,7 +60,7 @@ export function checkFile(file) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const args = process.argv.slice(2)
+  const args = process.argv.slice(2).filter(a => !a.startsWith('--'))
   const files = args.length ? args : readdirSync(join(root, 'pipelines')).filter(f => f.endsWith('.json')).map(f => join(root, 'pipelines', f))
   let bad = 0
   for (const file of files) {
@@ -82,14 +83,18 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   } else {
     console.log('✔ script.md (step-in lines)')
   }
-  // F236 task 2: no bare wait — the wait line says what it waits for, and every option that leads to one says "next, …"
-  const waits = E.waitProblems(script)
-  if (waits.length) {
+  // (F236's wait checks are gone with the wait (F247): a way to answer by typing is a choice with its "hint:", and the
+  // card rules below check it)
+  // F247: the card rules (docs/card-format.md): refused while engine.js CARD_RULES_ON is true, only listed when off
+  if (E.CARD_RULES_ON && script.cardProblems.length) {
     bad++
-    console.log(`✘ script.md (waits): ${waits.length} problem${waits.length > 1 ? 's' : ''}`)
-    for (const x of waits) console.log(`  - ${x}`)
-  } else {
-    console.log('✔ script.md (waits)')
+    console.log(`✘ script.md (card format): ${script.cardProblems.length} problem${script.cardProblems.length > 1 ? 's' : ''}`)
+    for (const x of script.cardProblems) console.log(`  - ${x}`)
+  } else if (E.CARD_RULES_ON) console.log('✔ script.md (card format)')
+  else {
+    const n = script.cardProblems.length
+    console.log(n ? `… script.md (card format, not enforced yet): ${n} problem${n > 1 ? 's' : ''} (--card lists them)` : '✔ script.md (card format)')
+    if (process.argv.includes('--card')) for (const x of script.cardProblems) console.log(`  - ${x}`)
   }
   process.exit(bad ? 1 : 0)
 }

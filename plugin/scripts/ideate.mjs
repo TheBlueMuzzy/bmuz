@@ -34,6 +34,8 @@ export function answersFrom(journalLines, steps = null) {
     if (E.endsWithCommand(t)) continue
     const picked = [...t.matchAll(/"[^"]*"="([^"]*)"/g)].map(m => m[1])
     out.push(...(picked.length ? picked : [t]))
+    // (F247 review fix 6: a card's pick keeps the words they added after its number apart, in "more": theirs too)
+    if (j.more) out.push(String(j.more))
   }
   return out.filter(x => String(x).trim())
 }

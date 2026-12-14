@@ -13,7 +13,7 @@
     {
       "id": "setup", "kind": "talk", "needs": ["welcome"], "no": "4.1", "title": "Setup",
       "description": "The project, the tools and any accounts set up; your logins one step at a time",
-      "tools": ["AskUserQuestion", "ToolSearch", "Read", "Glob", "Grep", "Bash", "Write", "Edit", "WebSearch", "WebFetch"],
+      "tools": ["ToolSearch", "Read", "Glob", "Grep", "Bash", "Write", "Edit", "WebSearch", "WebFetch"],
       "lines": ["develop.setup", "develop.setup.needs", "develop.setup.nologin", "develop.setup.step"], "opening": ["develop.setup"],
       "craft": "craft/develop-setup.md", "results": ["needs", "logins"]
     },
