@@ -6,7 +6,7 @@ const PIPE = {
   id: 'hello',
   version: 1,
   steps: [
-    { id: 'name', kind: 'talk', needs: [], tools: ['AskUserQuestion'], craft: 'craft/name.md', done: { type: 'result-has', key: 'name' } },
+    { id: 'name', kind: 'talk', needs: [], tools: ['Read'], craft: 'craft/name.md', done: { type: 'result-has', key: 'name' } },
     { id: 'approve', kind: 'gate', needs: ['name'], question: 'Approve {name}?', options: ['Change the name', 'Approve'], approve: 'Approve', backTo: 'name' },
     { id: 'plan', kind: 'script', needs: ['approve'], run: ['node', 'x.mjs'], writes: ['plan.json'], done: { type: 'file-json-has', path: 'plan.json', key: 'name' } },
     { id: 'review', kind: 'talk', needs: ['plan'], tools: ['Read', 'Glob', 'Grep'], craft: 'craft/review.md', handoff: true, done: { type: 'result-has', key: 'verdict' } },
@@ -104,14 +104,14 @@ async function start($: any, interactive: boolean) {
 test('check 1: a tool from a later step is refused, and the deviation is journaled', async ($, on) => {
   mock.clock(on, { now: 1000 })
   const w = world(on, base({ current: 'name', status: 'working' }))
-  // a live window: someone is there to answer, so the step's question is allowed
+  // a live window: someone is there to answer, but BMUZ asks with its own card (F247): Claude Code's box is refused
   await start($, true)
   const write: any = await $.tool.call({ tool: 'Write', file_path: '/proj/x.txt', content: 'x' } as any)
   expect(refused(write)).toBe(true)
   expect(why(write)).toMatch(/out of order/)
   const ask: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as any)
-  expect(refused(ask)).toBe(false)
-  expect(w.reached).toEqual(['AskUserQuestion'])
+  expect(refused(ask)).toBe(true)
+  expect(w.reached).toEqual([])
   expect(w.files['/proj/.bmuz/journal.jsonl']).toMatch(/"ev":"deviation".*"tool":"Write"/)
 })
 
@@ -139,20 +139,6 @@ test('check 15 (fix 1): an auto run whose turn ends without step_done is told no
   expect(prompts.filter(p => /nobody will answer/.test(p)).length).toBe(2)
   const st = JSON.parse(w.files['/proj/.bmuz/state.json'])
   expect(st.status).toBe('blocked')
-})
-
-test('check 15: a session that lists the question tool but refuses it (a background session) turns into an auto run', async ($, on) => {
-  mock.clock(on, { now: 1000 })
-  const prompts: string[] = []
-  on('prompt.submit', (_: any, e: any) => { prompts.push([String(e.text), ...(e.context ?? [])].join(String.fromCharCode(10))); return { text: e.text } })
-  on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
-  on('tool.call', { tool: 'AskUserQuestion' }, () => ({ result: 'not available in this session', isError: true }))
-  const w = world(on, base({ current: 'name', status: 'working' }))
-  await start($, true) // says it's interactive, like a background session does
-  await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as any)
-  expect(w.files['/proj/.bmuz/journal.jsonl']).toMatch(/"ev":"auto.detected"/)
-  await $.turn.complete({ answer: 'What is your game called?', durationMs: 1, isAborted: false, turnId: 't1' } as any)
-  expect(prompts.some(p => /nobody will answer/.test(p))).toBe(true) // the turn-end rule keeps it moving
 })
 
 test('live check 2026-11-08: a person pressing Esc on the question does not make the session an auto run', async ($, on) => {
@@ -189,17 +175,16 @@ async function pickedUp($: any, clock: any) {
   await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't0' } as any)
 }
 
-test('F231: the watchdog never counts a step as stalled while its question box waits on the creative; the clock restarts at their answer', async ($, on) => {
+test('F231 / F247: the watchdog never counts a step as stalled while BMUZ\'s card waits on the creative; the clock restarts at their answer', async ($, on) => {
   const clock = mock.clock(on, { now: 1000 })
-  let answer: (v: any) => void = () => {}
-  on('tool.call', { tool: 'AskUserQuestion' }, () => new Promise(res => { answer = res }))
-  const { evs } = stallWorld(on)
+  const { w, evs } = stallWorld(on)
+  const box = { kind: 'box', id: 'q.where', ask: 'Where is your game?', box: { question: 'Where is your game?', header: 'Where', multiSelect: false, options: [{ label: 'a', description: '' }, { label: 'b', description: '' }] } }
+  const st = JSON.parse(w.files['/proj/.bmuz/state.json'])
+  w.files['/proj/.bmuz/state.json'] = JSON.stringify({ ...st, card: E.cardFrom([box], { step: 'name', kind: 'step' }) })
   await start($, true)
-  const asked: any = $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: 'Where is your game?', options: [{ label: 'a' }, { label: 'b' }] }] } as any)
-  await clock.advance(10_000) // the creative is away; the box stays open
+  await clock.advance(10_000) // the creative is away; the card stays up
   expect(evs('watchdog')).toBe(0)
-  answer({ result: 'Your questions have been answered: "Where is your game?"="a".' })
-  await asked
+  await $.prompt.submit({ text: '1' } as any)
   await clock.advance(600) // just answered: not stalled
   expect(evs('watchdog')).toBe(0)
   await clock.advance(2000) // then nothing for longer than the limit: a stall as before
@@ -490,7 +475,7 @@ test('F232: a line not written word for word gets the engine\'s correction with 
 })
 
 
-test('F233: a question list is the step\'s own pool lines (never Claude\'s words), and the free question is the last thing said, ending with "Type your answer below."', async ($, on) => {
+test('F233: a question list is the step\'s own pool lines (never Claude\'s words), and the free question is the last thing said (F247: no "Type your answer below." — any.type is gone)', async ($, on) => {
   mock.clock(on, { now: 1000 })
   const s = sayWorld(on)
   const NL = String.fromCharCode(10)
@@ -506,11 +491,9 @@ test('F233: a question list is the step\'s own pool lines (never Claude\'s words
   const after: any = await $.tool.call({ tool: SAY, line: ['ideate.open.ask', 'ideate.pool.where'], slots: { questions: [{ line: 'ideate.pool.where' }] } } as any)
   expect(why(after)).toMatch(/a free question is the last thing said: say "ideate\.pool\.where" before "ideate\.open\.ask"/)
   const ok: any = await $.tool.call({ tool: SAY, line: 'ideate.open.ask', slots: { questions: [{ line: 'ideate.pool.where' }] } } as any)
-  expect(said(ok).say).toBe(`1. Where do you picture people playing it: on a phone, a computer, both?${NL}Answer in one message, in any order.${NL}${NL}Type your answer below.`)
+  expect(said(ok).say).toBe(`1. Where do you picture people playing it: on a phone, a computer, both?${NL}Answer in one message, in any order.`)
   expect(JSON.parse(s.w.files['/proj/.bmuz/state.json']).said.lines).toContain('ideate.pool.where')
 })
-
-
 
 test('F232: a step with an opening says it first — step_done, a box or another line before it are refused', async ($, on) => {
   mock.clock(on, { now: 1000 })
@@ -562,6 +545,11 @@ for (const live of [true, false]) {
     expect(String(early.result)).toMatch(/^Not done: the step isn't finished: the script's line "define\.pitch\.how" was never said\. Say it with mcp__bmuz__say/)
     expect(JSON.parse(w.files['/proj/.bmuz/state.json']).finished).toEqual([])
     await $.tool.call({ tool: SAY, line: 'define.pitch.how' } as any)
+    // (F247: live, the box line is BMUZ's card, and step_done waits for its answer)
+    if (live) {
+      expect(refused(await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no' } } as any))).toBe(true)
+      await $.prompt.submit({ text: '1' } as any)
+    }
     const ok: any = await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { priorArt: 'no' } } as any)
     expect(String(ok.result)).toMatch(/^Recorded/)
     expect(JSON.parse(w.files['/proj/.bmuz/state.json']).said).toBe(null)
@@ -577,7 +565,8 @@ test('F232: in an auto run a free line opens no question (nobody will type) and 
   expect(said(r).then).toMatch(/^Auto run: write exactly the "say" text now, as text in your reply before any other tool call; then take the creative.s answer from the test answers/)
   expect(JSON.parse(w.files['/proj/.bmuz/state.json']).ask ?? null).toBeNull()
   const b: any = await $.tool.call({ tool: SAY, line: 'define.pitch.how' } as any)
-  expect(said(b).then).toMatch(/Auto run: nobody can answer the box/)
+  expect(said(b).then).toMatch(/Auto run: nobody can answer the card/)
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).card ?? null).toBeNull() // (F247: no card goes up in an auto run)
   expect(why(await $.tool.call({ tool: 'AskUserQuestion', questions: [said(b).box] } as any))).toMatch(/auto run, nobody is here to answer/)
 })
 
@@ -772,7 +761,7 @@ test('check 6f: an error while starting up keeps the engine on and refusing, unt
   delete w.files['/proj/.bmuz/test-fault-start']
   const d: any = await $.command.run({ command: 'bmuz-doctor', args: '' } as any)
   expect(JSON.stringify(d)).toMatch(/BMUZ doctor/)
-  const again: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as any)
+  const again: any = await $.tool.call({ tool: 'Read', file_path: '/proj/notes.md' } as any)
   expect(refused(again)).toBe(false)
 })
 
@@ -803,7 +792,7 @@ test('review 10 (F225): an unfinished run left by another pipeline is refused, n
   const st = JSON.parse(w.files['/proj/.bmuz/state.json'])
   expect([st.pipeline, st.finished, st.status]).toEqual(['hello', [], 'idle'])
   expect(JSON.parse(w.files['/proj/.bmuz/stages/1-other/state.json']).finished).toEqual(['name', 'approve', 'plan'])
-  const ask: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [] } as any)
+  const ask: any = await $.tool.call({ tool: 'Read', file_path: '/proj/notes.md' } as any)
   expect(refused(ask)).toBe(false) // the engine runs again
 })
 
@@ -880,27 +869,29 @@ test('F218: a window opening mid-run kicks a talk step from its timer; the step 
   expect(hidden.join('\n')).toMatch(/Ask the name\./)
 })
 
-test('check 2: at a gate the engine asks with buttons and waits for the answer', async ($, on) => {
+test('check 2 (F247): at a gate the engine puts BMUZ\'s card up and waits; his number at Enter answers it', async ($, on) => {
   const clock = mock.clock(on, { now: 1000 })
-  let asked: any = null
-  let answer: (v: any) => void = () => {}
-  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => {
-    asked = e
-    return new Promise(res => { answer = res })
-  })
+  const prompts: string[] = []
+  on('prompt.submit', (_: any, e: any) => { prompts.push(String(e.text)); return { text: e.text } })
+  on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
   const w = world(on, base({ current: 'approve', status: 'waiting', finished: ['name'] }))
   await start($, true)
-  await clock.advance(2000) // the resume timer fires and the gate asks
-  expect(asked?.questions?.[0]?.question).toBe('Approve Moon Goat?')
-  expect(asked.questions[0].options.map((o: any) => o.label)).toEqual(['Change the name', 'Approve']) // Approve is never the pre-selected first button
+  await clock.advance(2000) // the resume timer fires and the gate's card goes up
+  const card = JSON.parse(w.files['/proj/.bmuz/state.json']).card
+  expect(card).toMatchObject({ step: 'approve', kind: 'gate', mode: 'asking' })
+  expect(card.lines[0].question).toBe('Approve Moon Goat?')
+  expect(card.lines[0].choices.map((o: any) => o.label)).toEqual(['Change the name', 'Approve']) // Approve is never first
+  expect(card.lines[0].pickOnly).toBe(true)
   await clock.advance(60_000)
   expect(JSON.parse(w.files['/proj/.bmuz/state.json']).status).toBe('waiting') // nothing moved while unanswered
   const steps = () => w.runs.filter(r => r[1] !== '-e') // not the start-up "unattended settings?" look
   expect(steps()).toEqual([])
-  const q = asked.questions[0].question
-  answer({ result: { questions: asked.questions, answers: { [q]: 'Approve' } } })
+  await $.prompt.submit({ text: '2' } as any)
   await clock.advance(10)
   expect(w.files['/proj/.bmuz/journal.jsonl']).toMatch(/"ev":"gate.answer","step":"approve","answer":"Approve"/)
+  expect(prompts[prompts.length - 1]).toMatch(/^Approve/) // his message: the receipt
+  await $.turn.complete({ answer: 'On it.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
+  await clock.advance(10)
   expect(steps().length).toBeGreaterThan(0) // the script step started after the yes
 })
 
@@ -1385,12 +1376,18 @@ const DEFINE_INTRO = /^We're in Define: making the blocks from the game so far/
 
 test('F225: a stage\'s end offers the next stage; "On to Define" archives Ideate\'s record and Define starts with its intro, once', async ($, on) => {
   mock.clock(on, { now: 1000 })
-  on('tool.call', { tool: 'AskUserQuestion' }, (_: any, e: any) => ({ result: { questions: e.questions, answers: { [e.questions[0].question]: 'On to Define' } } }))
   const { w, prompts } = staged(on, 'ideate', { current: 'bricks', status: 'working', finished: ['spark', 'experience'], results: { brief: 'a lighthouse', slug: 'lighthouse' }, resultsBy: { spark: { brief: 'a lighthouse', slug: 'lighthouse' } } })
   w.files['/proj/.bmuz/checkpoint-bricks.json'] = '{"notes.md":null}'
   await start($, true)
   await $.tool.call({ tool: 'mcp__bmuz__step_done', result: { found: 'a storm' } } as any)
   await turn($, 't1')
+  // (F247: the offer is BMUZ's card; he types the number of "On to Define")
+  const offer = JSON.parse(w.files['/proj/.bmuz/state.json']).card
+  expect(offer).toMatchObject({ kind: 'offer', mode: 'asking' })
+  const onTo = offer.lines[0].choices.find((c: any) => c.label === 'On to Define')
+  expect(onTo).toBeDefined()
+  await $.prompt.submit({ text: String(onTo.n) } as any)
+  await turn($, 't1b')
   // the record moved, Ideate's "bricks" checkpoint with it (Define has a "bricks" step too)
   expect(JSON.parse(w.files['/proj/bmuz.json']).pipeline).toBe('define')
   expect(JSON.parse(w.files['/proj/bmuz.json']).watchdogTickMs).toBe(3600000) // the rest of bmuz.json kept
