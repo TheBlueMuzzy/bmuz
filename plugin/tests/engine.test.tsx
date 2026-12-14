@@ -2571,15 +2571,16 @@ test('F229: during a talk step, research runs in the background — the look lin
   await $.prompt.submit(done('tu-r') as any)
   expect(w.runs.some(a => /research\.mjs$/.test(a[1]) && a[2] === 'found' && a[3] === researchFile(w).now.out)).toBe(true)
   // (F235 task 11: "Does it change anything?" is a question box, handed to Claude to ask exactly)
-  expect(prompts[prompts.length - 1]).toContain(JSON.stringify(FOUND_TEXT))
-  expect(prompts[prompts.length - 1]).toMatch(/Call AskUserQuestion now with exactly this box/)
+  expect(prompts[prompts.length - 1]).toContain(FOUND_TEXT)
+  expect(prompts[prompts.length - 1]).toMatch(/BMUZ's own card asks/)
   expect(researchFile(w).now.status).toBe('asked')
   const nudgesBefore = events(w).filter((j: any) => j.ev === 'nudge').length
   // (Claude wrote it as text instead, or the box was closed: their next chat message still answers it, as before)
   await $.turn.complete({ answer: FOUND_TEXT, durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' } as any)
   // the question waits for their answer: no nudge
   expect(events(w).filter((j: any) => j.ev === 'nudge').length).toBe(nudgesBefore)
-  expect(events(w).some((j: any) => j.ev === 'research.waiting')).toBe(true)
+  expect(events(w).some((j: any) => j.ev === 'card.waiting' || j.ev === 'research.waiting')).toBe(true)
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).card).toMatchObject({ kind: 'stepin', stepin: 'research.found' })
   // their answer goes back into the step as a note; nothing in the step's record moved
   await $.prompt.submit({ text: 'yes: make the weather help both gardens' } as any)
   expect(prompts[prompts.length - 1]).toMatch(/the creative's answer to the research's "Does it change anything\?"[\s\S]*Take it into step "ask" and carry on exactly where it was/)
@@ -2678,13 +2679,13 @@ test('F229 review fix 3: while the research waits for an answer, a message to th
   expect(researchFile(w).now).toMatchObject({ status: 'asked', setAside: true })
   // the step's question answered (none open now): the research's is asked once more
   await $.turn.complete({ answer: 'Got it.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as any)
-  expect(prompts[prompts.length - 1]).toContain(JSON.stringify(FOUND_TEXT))
-  expect(prompts[prompts.length - 1]).toMatch(/Call AskUserQuestion now with exactly this box/)
+  expect(prompts[prompts.length - 1]).toContain(FOUND_TEXT)
+  expect(prompts[prompts.length - 1]).toMatch(/BMUZ's own card asks/)
   expect(researchFile(w).now.reasked).toBe(true)
-  // the step asks again before they answer it: that message is the step's, and the research goes into the notes
-  await $.tool.call({ tool: SAY, line: 'ideate.idea' } as any)
-  await $.prompt.submit({ text: 'Quick games on phones.' } as any)
-  expect(researchFile(w)).toMatchObject({ now: null, notes: [{ question: RQ, answer: '' }] })
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).card).toMatchObject({ kind: 'stepin', stepin: 'research.found', mode: 'asking' })
+  // (F247: the card is the question on screen, so his next message answers it)
+  await $.prompt.submit({ text: '1' } as any)
+  expect(researchFile(w)).toMatchObject({ now: null, notes: [{ question: RQ, answer: 'No, carry on' }] })
 })
 
 test('F229 review fix 5: a research from another window is told to the creative plainly at the next chance', async ($, on) => {
@@ -2694,8 +2695,8 @@ test('F229 review fix 5: a research from another window is told to the creative 
   await start($, true)
   await $.prompt.submit({ text: 'hello again' } as any)
   // (F235 task 11: "Ask again?" is a question box, handed to Claude to ask exactly)
-  expect(prompts[prompts.length - 1]).toContain(JSON.stringify(lostBox(RQ, 'when the window closed').question))
-  expect(prompts[prompts.length - 1]).toMatch(/Call AskUserQuestion now with exactly this box/)
+  expect(prompts[prompts.length - 1]).toContain(lostBox(RQ, 'when the window closed').question)
+  expect(prompts[prompts.length - 1]).toMatch(/BMUZ's own card asks/)
   expect(researchFile(w).sayNext).toEqual([])
 })
 
@@ -2703,8 +2704,7 @@ test('F229 review fix 5: a research from another window is told to the creative 
 // in a question box"). The box's answer goes where the chat message went; a typed answer, "Yes — next, tell me" and
 // "Chat about this" reach the same path ----
 // (the research is back during step "ask", which has its own script line: a box the engine didn't hand out is refused)
-async function foundBack($: any, on: any, reply: () => any) {
-  on('tool.call', { tool: 'AskUserQuestion' }, () => reply())
+async function foundBack($: any, on: any) {
   mock.clock(on, { now: Date.UTC(2026, 10, 11, 12) })
   const { w, prompts } = researchWorld(on)
   const p = JSON.parse(w.files.PIPELINE)
@@ -2719,58 +2719,44 @@ async function foundBack($: any, on: any, reply: () => any) {
   return { w, prompts }
 }
 
-test('F235 task 11: research.found is a box asked exactly — "No, carry on" is noted for the step it came from, never journaled as the step\'s own answer', async ($, on) => {
-  const { w, prompts } = await foundBack($, on, () => answered(FOUND_BOX, 'No, carry on'))
-  expect(prompts[prompts.length - 1]).toMatch(/Call AskUserQuestion now with exactly this box/)
+test('F235 task 11 / F247: research.found is BMUZ\'s card — "No, carry on" (its number at Enter) is noted for the step it came from, never journaled as the step\'s own answer', async ($, on) => {
+  const { w, prompts } = await foundBack($, on)
+  expect(prompts[prompts.length - 1]).toMatch(/BMUZ's own card asks/)
   expect(events(w).find((j: any) => j.ev === 'stepin.box')).toMatchObject({ line: 'research.found' })
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).card.lines[0].question).toBe(FOUND_TEXT)
   const before = record(w)
-  // a box of Claude's own words is still refused in this step
-  expect(refused(await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: 'Does the research change anything?', header: 'Research', options: [{ label: 'No' }, { label: 'Yes' }] }] } as any))).toBe(true)
-  const r: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [FOUND_BOX] } as any)
-  expect(refused(r)).toBe(false)
-  expect((r.context || []).join(' ')).toMatch(/the creative's answer to the research's "Does it change anything\?"[\s\S]*Take it into step "ask" and carry on exactly where it was/)
+  expect(refused(await $.tool.call({ tool: 'AskUserQuestion', questions: [FOUND_BOX] } as any))).toBe(true)
+  await $.prompt.submit({ text: '1' } as any)
+  expect(prompts[prompts.length - 1]).toMatch(/^No, carry on/)
+  expect(prompts[prompts.length - 1]).toMatch(/the creative's answer to the research's "Does it change anything\?"[\s\S]*Take it into step "ask" and carry on exactly where it was/)
   expect(researchFile(w)).toMatchObject({ now: null, notes: [{ step: 'ask', question: RQ, found: FOUND, answer: 'No, carry on', used: true }] })
-  expect(events(w).find((j: any) => j.ev === 'research.answer')).toMatchObject({ via: 'box', text: 'No, carry on' })
+  expect(events(w).find((j: any) => j.ev === 'research.answer')).toMatchObject({ via: 'card', text: 'No, carry on' })
   expect(events(w).some((j: any) => j.ev === 'answer' && j.step === 'ask')).toBe(false)
   expect(record(w)).toEqual(before)
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).card ?? null).toBe(null)
 })
 
-test('F235 task 11: what they type in the research box is their answer, word for word', async ($, on) => {
-  const { w } = await foundBack($, on, () => answered(FOUND_BOX, 'make the weather help both gardens'))
-  await $.tool.call({ tool: 'AskUserQuestion', questions: [FOUND_BOX] } as any)
+test('F235 task 11 / F247: what they type at the research card is their answer, word for word', async ($, on) => {
+  const { w } = await foundBack($, on)
+  await $.prompt.submit({ text: 'make the weather help both gardens' } as any)
   expect(researchFile(w)).toMatchObject({ now: null, notes: [{ answer: 'make the weather help both gardens' }] })
 })
 
 
-test('F235 task 11: "Ask again?" is a box — "Ask again" starts the same research; "Not now" carries on', async ($, on) => {
-  let reply: any = null
-  on('tool.call', { tool: 'AskUserQuestion' }, () => reply)
+test('F235 task 11 / F247: "Ask again?" is BMUZ\'s card — "Ask again" starts the same research', async ($, on) => {
   mock.clock(on, { now: 1000 })
-  const { w } = researchWorld(on)
+  const { w, prompts } = researchWorld(on)
   w.files['/proj/.bmuz/research.json'] = JSON.stringify({ now: { status: 'running', question: RQ, session: 'old-window', out: '.planning/research/x.md' }, notes: [] })
   await start($, true)
   await $.prompt.submit({ text: 'hello again' } as any)
-  const box = lostBox(RQ, 'when the window closed')
-  reply = answered(box, 'Ask again')
-  const r: any = await $.tool.call({ tool: 'AskUserQuestion', questions: [box] } as any)
-  expect(refused(r)).toBe(false)
-  expect((r.context || []).join(' ')).toMatch(new RegExp(`call mcp__bmuz__research with \\{"question":${JSON.stringify(RQ).replace(/[?.()]/g, '\\$&')}\\}`))
+  const card = JSON.parse(w.files['/proj/.bmuz/state.json']).card
+  expect(card).toMatchObject({ kind: 'stepin', stepin: 'research.lost' })
+  expect(card.lines[0].choices.map((c: any) => c.label)).toEqual(['Not now', 'Ask again'])
+  await $.prompt.submit({ text: '2' } as any)
+  expect(prompts[prompts.length - 1]).toMatch(new RegExp(`call mcp__bmuz__research with \\{"question":${JSON.stringify(RQ).replace(/[?.()]/g, '\\$&')}\\}`))
   expect(events(w).find((j: any) => j.ev === 'research.lost.answer')).toMatchObject({ question: RQ, text: 'Ask again' })
   // (never the step's own answer: only "hello again", their chat message, is journaled as theirs)
   expect(events(w).filter((j: any) => j.ev === 'answer').map((j: any) => j.text)).toEqual(['hello again'])
-})
-
-test('F235 task 11: the research box may be asked between steps too (and only that box), and "Not now" carries on', () => {
-  const box = lostBox(RQ, 'when the window closed')
-  const p = { id: 'hello', version: 1, steps: [{ id: 'ask', kind: 'talk', tools: ['Read'] }, { id: 'gate', kind: 'gate', needs: ['ask'], question: 'Go on?', options: ['Not yet', 'Go on'], approve: 'Go on', backTo: 'ask' }] }
-  const idle = { current: 'gate', status: 'idle', finished: ['ask'], retries: {}, results: {} }
-  const talk = { current: 'ask', status: 'working', finished: [], retries: {}, results: {} }
-  const stepInBox = { id: 'research.lost', box }
-  for (const st of [idle, talk]) {
-    expect(E.judgeTool(p, st, { tool: 'AskUserQuestion', input: { questions: [box] } }, { stepInBox })).toMatchObject({ allow: true, stepInBox: true })
-    expect(E.judgeTool(p, st, { tool: 'AskUserQuestion', input: { questions: [{ ...box, question: 'Something else?' }] } }, { stepInBox }).allow).toBe(false)
-  }
-  expect(E.stepInAnswerNote('research.lost', { question: RQ }, { option: 0, text: 'Not now' })).toMatch(/"Not now"[\s\S]*don't start it again/)
 })
 
 test('F229 review fix 6: a flow step waits while the creative\'s research runs, and starts when it\'s back', async ($, on) => {
@@ -2818,16 +2804,17 @@ test('F229 review item 9: a bug reported while a step from an earlier window wai
   expect(JSON.parse(w.files['/proj/.bmuz/state.json']).current).toBe('name')
 })
 
-test('F229: the research question came as the answer to the step\'s box: the box is asked again after the look line', async ($, on) => {
+test('F229 / F247: the research question came as the answer to the step\'s card: the card asks again after the look line', async ($, on) => {
   mock.clock(on, { now: Date.UTC(2026, 10, 11, 12) })
   const { w } = researchWorld(on)
   await start($, true)
   await startHere($)
-  const before = record(w)
-  await $.tool.call({ tool: 'AskUserQuestion', questions: [{ question: 'Your material?', options: [{ label: 'a' }, { label: 'b' }] }] } as any)
+  await $.tool.call({ tool: SAY, ask: [{ question: 'Your material?', header: 'Material', hint: 'Paste links' }] } as any)
+  await $.prompt.submit({ text: 'what does the research say about this?' } as any)
   const r: any = await $.tool.call({ tool: 'mcp__bmuz__research', question: 'what\'s the research say about this?' } as any)
-  expect(said(r).then).toMatch(/came in place of an answer, so ask the step's open question again/)
-  expect(record(w)).toEqual(before)
+  expect(said(r).then).toMatch(/BMUZ's card is still up with its question \(.* came in place of an answer\)/)
+  expect(JSON.parse(w.files['/proj/.bmuz/state.json']).card).toMatchObject({ kind: 'step', mode: 'asking' })
+  expect(events(w).some((j: any) => j.ev === 'answer' && j.step === 'ask' && j.line === 'ask.1')).toBe(false)
 })
 
 test('F229: one research at a time — a second ask gets the busy line; a step\'s working helpers make it wait, then it starts when they finish', async ($, on) => {

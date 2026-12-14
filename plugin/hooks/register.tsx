@@ -2794,6 +2794,7 @@ async function stepInQuestion($: any, id: string, slots: any) {
   if (up && up.kind === 'stepin') return stepInLine($, id, slots)
   // (F247: asked in BMUZ's own card, over the step's card if one is up)
   await openCard($, E.cardFrom([r], { step: ctx.state.current ?? null, kind: 'stepin', stepin: id, slots: E.shortSlots(slots) }))
+  await journal($, { ev: 'stepin.box', during: ctx.state.current ?? null, line: id })
   return r
 }
 async function saveResearch($: any) {
@@ -3462,12 +3463,15 @@ export const register: Register = on => {
     // F229: the creative's next message after the research's line answers "Does it change anything?": it is noted for the
     // step the research came from, and that step carries on (its open question, if any, stays open and is asked again).
     // (F229 review fixes 2 and 5: a line the creative is still owed about their research rides on their next message)
+    // (F247: a card the owed line puts up now — research.lost's "Ask again?" — is asked by this turn: this message, typed
+    // before he saw it, is never its answer)
+    const cardBefore = ctx.state.card
     const owed = !ctx.broken && !/^\s*bmuz\b/i.test(text) ? await sayNextNote($) : null
     if (owed) e = { ...(e as any), context: [...((e as any).context ?? []), owed] } as any
     // F247: BMUZ's card is up: his message, typed by him, is read against it first (cardInput); a closed card lets it
     // pass as plain chat, with a note.
     const typedByHim = !kind || kind === 'composer'
-    const held = !ctx.broken && !ctx.auto && typedByHim ? E.cardHeld(ctx.state) : null
+    const held = !ctx.broken && !ctx.auto && typedByHim && ctx.state.card === cardBefore ? E.cardHeld(ctx.state) : null
     if (held && !/^\s*bmuz\b/i.test(text)) {
       const out = await cardTyped($, e, next, held, text)
       if (out) return out
