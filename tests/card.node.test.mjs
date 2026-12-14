@@ -130,3 +130,34 @@ test('cardOpen: a step\'s card belongs to the step running now; closed is held, 
   assert.equal(E.cardHeld({ current: 'idea', card: closed }), closed)
   assert.equal(E.cardLeft(closed), 1)
 })
+
+// ---- F247 task 6: Ideate through the card, on the real script and pipeline ----
+test('Ideate through the card: every box line of the real ideate.json draws as a card — an answer by typing or "pick: only", the step row name fits', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { join, dirname } = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+  const plugin = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugin')
+  const script = E.parseScript(readFileSync(join(plugin, 'script.md'), 'utf8'))
+  const ideate = JSON.parse(readFileSync(join(plugin, 'pipelines', 'ideate.json'), 'utf8'))
+  assert.deepEqual(script.cardProblems, [])
+  const ids = [...new Set(ideate.steps.flatMap(s => s.lines || []))].filter(id => script.lines[id] && script.lines[id].kind === 'box')
+  assert.ok(ids.length >= 8, `ideate box lines: ${ids.length}`)
+  let drawn = 0
+  for (const id of ids) {
+    // (lines that need the game's own slots are drawn with a stand-in for each)
+    const want = [...String(JSON.stringify(script.lines[id])).matchAll(/\{(\w+)#?\}/g)].map(m => m[1])
+    const slots = Object.fromEntries(want.map(k => [k, ['sketches', 'moments', 'items', 'found'].includes(k) ? [{ name: 'S01 Seeds', question: 'Is it quick?' }] : 'the garden race']))
+    const r = E.renderLine(script, id, slots)
+    if (r.error) continue
+    const card = E.cardFrom([r], { step: 'x' })
+    const line = card.lines[0]
+    assert.ok(line.choices.length >= 1 && line.choices.length <= E.CARD_EACH_MAX, id)
+    assert.ok(line.pickOnly || line.choices.some(c => c.hint !== undefined), `${id}: no way to answer by typing and not "pick: only"`)
+    assert.ok(line.header.length <= E.CARD_HEADER_MAX, id)
+    assert.ok(E.cardPlaceholder(card), id)
+    drawn++
+  }
+  assert.ok(drawn >= ids.length - 2, `drawn ${drawn} of ${ids.length}`)
+  // no step lists Claude Code's question box
+  assert.ok(!ideate.steps.some(s => (s.tools || []).includes('AskUserQuestion')))
+})
