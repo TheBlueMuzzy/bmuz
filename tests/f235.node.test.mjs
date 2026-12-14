@@ -52,8 +52,8 @@ test('task 1: typed words at the gate go back to "change" as the change itself (
   const picked = E.answerGate(DEFINE, state, LOCK, 'Not yet: change something')
   assert.equal(picked.state.back.typed, undefined)
   assert.match(E.talkPrompt(change, 'craft', '', false, [], { back: picked.state.back, script }), /ask what they want changed \(their next message\)/)
-  // the craft note skips its "tell me what" when the words already came
-  assert.match(readFileSync(join(plugin, 'craft', 'define-change.md'), 'utf8'), /Skip this when the engine says they already typed what to change/)
+  // the craft note takes what to change from the engine's note (F247: "Not yet" is a way to answer by typing)
+  assert.match(readFileSync(join(plugin, 'craft', 'define-change.md'), 'utf8'), /the engine's note gives their words/)
 })
 
 test('task 1 (finding 13): before the game has code every bug is BMUZ\'s; later only when Claude says so', () => {
@@ -355,10 +355,10 @@ test('task 8 (b): enforced — the pipeline check refuses a question written as 
 })
 
 test('task 8 (b): the script keeps no free question but the retired ones and the engine\'s two follow-ups — a new free line fails here', () => {
-  // retired: said by no step (their words stay for the approved-script check); any.decided.what / .which: the engine's
-  // follow-up to "already decided" (which of up to six answers, or what was decided), after the step's own box; deliver.
+  // retired: said by no step (their words stay for the approved-script check); (F247: any.decided.what / .which are cards
+  // now); deliver.
   // notready: said inside Build & Share's composed message, right before its own box asks it
-  const LEFT = ['define.platform.someday', 'define.scope.smallest', 'define.scope.chart', 'design.players.online', 'design.players.length', 'deliver.notready', 'any.decided.what', 'any.decided.which']
+  const LEFT = ['define.platform.someday', 'define.scope.smallest', 'define.scope.chart', 'design.players.online', 'design.players.length', 'deliver.notready']
   assert.deepEqual(Object.values(script.lines).filter(l => l.kind === 'free').map(l => l.id).sort(), LEFT.sort())
   for (const p of PIPES) for (const s of p.steps) for (const id of s.lines || []) assert.notEqual(script.lines[id].kind, 'free', `${p.id}.${s.id}: ${id}`)
 })
@@ -383,7 +383,7 @@ test('task 11: research.found keeps the script\'s words in its box, "No, carry o
   assert.equal(found.kind, 'box')
   assert.equal(found.box.question, "Here's what I found:\n· Most games do X\n· Some fail at Y\nSources are on your project page. Does it change anything?")
   assert.deepEqual(found.box.options.map(o => o.label), ['No, carry on', 'Yes'])
-  assert.match(found.box.options[1].description, /^next, tell me what changes$/)
+  assert.equal(found.box.options[1].hint, 'Type what changes') // (F247: a way to answer by typing)
   assert.ok(script.lines['research.found'].added)
   const lost = E.renderLine(script, 'research.lost', { question: 'how do co-op games end?', why: 'when the window closed' })
   assert.equal(lost.kind, 'box')

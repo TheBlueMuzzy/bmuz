@@ -1956,7 +1956,7 @@ export function parseScript(text) {
   // (F247: the card rules; enforced once script.md is in the card format — CARD_RULES_ON — and always listed)
   const out = { lines, problems }
   out.cardProblems = cardLineProblems(out)
-  if (CARD_RULES_ON) problems.push(...out.cardProblems)
+  // (they are check-pipeline's to refuse, never the run's: a wording rule never stops a creative mid-stage)
   return out
 }
 
@@ -1966,9 +1966,9 @@ export function parseScript(text) {
 // two things, never a step: a WAY TO ANSWER BY TYPING ("- label — hint: what the chat box asks for": its number only
 // points the chat box's hint at it) or a WHOLE ANSWER (number + Enter answers with its label). A card with no typing
 // choice is closed ("pick: only"). The format, for the words' writer: docs/card-format.md.
-// CARD_RULES_ON: false while script.md is rewritten to the format (F247 task 3); the problems are listed by
-// check-pipeline meanwhile, and refused once it is true.
-export const CARD_RULES_ON = false
+// CARD_RULES_ON: on since script.md is in the format (F247 task 3, Builder B): check-pipeline fails on a line that
+// breaks a rule. (Off, it only lists them.) A run never stops for one.
+export const CARD_RULES_ON = true
 export const CARD_HEADER_MAX = 24
 export const CARD_CHOICES_MAX = 9
 export const CARD_EACH_MAX = 20

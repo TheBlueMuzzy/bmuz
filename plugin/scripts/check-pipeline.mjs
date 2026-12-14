@@ -85,9 +85,13 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   }
   // (F236's wait checks are gone with the wait (F247): a way to answer by typing is a choice with its "hint:", and the
   // card rules below check it)
-  // F247: the card rules (docs/card-format.md): listed while script.md is rewritten to the format, refused once
-  // engine.js CARD_RULES_ON is true (parseScript then puts them in its problems, which fail every pipeline above)
-  if (!E.CARD_RULES_ON) {
+  // F247: the card rules (docs/card-format.md): refused while engine.js CARD_RULES_ON is true, only listed when off
+  if (E.CARD_RULES_ON && script.cardProblems.length) {
+    bad++
+    console.log(`✘ script.md (card format): ${script.cardProblems.length} problem${script.cardProblems.length > 1 ? 's' : ''}`)
+    for (const x of script.cardProblems) console.log(`  - ${x}`)
+  } else if (E.CARD_RULES_ON) console.log('✔ script.md (card format)')
+  else {
     const n = script.cardProblems.length
     console.log(n ? `… script.md (card format, not enforced yet): ${n} problem${n > 1 ? 's' : ''} (--card lists them)` : '✔ script.md (card format)')
     if (process.argv.includes('--card')) for (const x of script.cardProblems) console.log(`  - ${x}`)
