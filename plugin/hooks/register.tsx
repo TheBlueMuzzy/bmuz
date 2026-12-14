@@ -321,6 +321,16 @@ async function stepinCard($: any, add: any, drop: any, held: any, act: any) {
     const option = act.type === 'pick' ? line.choices.findIndex((c: any) => c.label === act.answer.labels[0]) : -1
     return add([E.stepInAnswerNote('research.lost', line.slots, { option, text: shown })], receipt)
   }
+  // (review fix 7: "already decided" asked in its own card — what was decided, or which one — goes back to the decided tool)
+  if (held.stepin === 'decided' && held.decided) {
+    if (act.type === 'skip') return drop('Skipped: nothing is written down as decided.')
+    const d = held.decided
+    const then = d.names
+      ? `Their answer names the one (${d.names}): call ${E.DECIDED_TOOL} again with that "field", "line": "${d.line}" and "answer".`
+      : `Call ${E.DECIDED_TOOL} again with it as "answer" and "line": "${d.line}".`
+    await journal($, { ev: 'stepin.answer', during: ctx.state.current ?? null, line: line.id, text: shown.slice(0, 600) })
+    return add([`BMUZ engine: the creative's answer to "${line.header}" in BMUZ's card: "${shown}". ${then}`], receipt)
+  }
   return add([`BMUZ engine: the creative answered "${line.header}": "${shown}". Carry on.`], receipt)
 }
 
@@ -2204,8 +2214,10 @@ async function sayTool($: any, e: any) {
   if (e.ask !== undefined) {
     if (e.line !== undefined) return deny('BMUZ engine: "ask" and "line" go in separate calls (a script line is said with "line"; "ask" is only for a question the script doesn\'t have).')
     if (step.opening && ctx.state.opened !== step.id) return deny(`BMUZ engine: this step opens with ${JSON.stringify(step.opening.length === 1 ? step.opening[0] : step.opening)}: say that first.`)
-    const up = E.cardOpen(ctx.state)
-    if (up && up.kind === 'step' && E.cardLeft(up) > 0) return deny(`BMUZ engine: BMUZ's card ("${up.lines[up.i].header}") is still up: its answer comes first. End your turn.`)
+    // (review fix 7: a card that still waits — lines left, their words being read, the summary up, or closed — is never
+    // replaced)
+    const busy = ctx.auto ? null : E.cardBusy(ctx.state)
+    if (busy) return deny(busy)
     const got = E.adHocLines(e.ask)
     if (got.why) return deny(`BMUZ engine: ${got.why}.`)
     for (const r of got.lines) await journal($, { ev: 'line', step: step.id, line: r.id, kind: 'box', box: r.box, adHoc: true })
@@ -2224,6 +2236,10 @@ async function sayTool($: any, e: any) {
   if (!ids.length || ids.some(id => !id)) return deny(`BMUZ engine: say which line: {"line": "<id>"} (this step's lines: ${step.lines.join(', ')}).`)
   const notHere = ids.filter(id => !step.lines.includes(id))
   if (notHere.length) return deny(`BMUZ engine: ${notHere.map(id => `"${id}"`).join(', ')} ${notHere.length > 1 ? "aren't" : "isn't"} one of this step's lines (${step.lines.join(', ')}).`)
+  // (review fix 7: a box line would put a new card up: never over a card that still waits — refused before anything of
+  // this call is kept)
+  const busy = ctx.auto || !ids.some(id => ctx.script.lines[id] && ctx.script.lines[id].kind === 'box') ? null : E.cardBusy(ctx.state, Array.isArray(e.slots) ? null : ids)
+  if (busy) return deny(busy)
   // F236 task 3: a line that "follows" a box is said only once that box was answered, each time round ("Did it answer the
   // question?" only after "Played it?")
   // (and pairs by the slots both share: "Did S01 answer?" follows "Played S01?", never "Played S02?" — headless 02:06)
@@ -2657,7 +2673,8 @@ async function decidedTool($: any, e: any) {
     // (F247: written as a card, it is asked in the card; their typed answer comes back for your ruling)
     if (r.kind === 'box' && !ctx.auto) {
       await journal($, { ev: 'line', step: step.id, line: r.id, kind: 'box', box: r.box })
-      await openCard($, E.cardFrom([r], { step: step.id, kind: 'step' }))
+      // (review fix 7: a step-in's card — it goes over the step's card, which comes back when this is answered)
+      await openCard($, { ...E.cardFrom([r], { step: step.id, kind: 'stepin', stepin: 'decided' }), decided: { line: target.line, names } })
       return { result: JSON.stringify({ card: [r.box.header], then: `${E.sayNext(r, false)} Their answer names the one (${names}): then call ${E.DECIDED_TOOL} again with that "field", "line": "${target.line}" and "answer". The others are still asked.` }) }
     }
     if (!ctx.auto) ctx.state = { ...ctx.state, ask: { step: step.id, line: 'any.decided.which', text: r.text } }
@@ -2673,7 +2690,7 @@ async function decidedTool($: any, e: any) {
     if (r.error) return { deny: `BMUZ engine: ${r.error}` }
     if (r.kind === 'box' && !ctx.auto) {
       await journal($, { ev: 'line', step: step.id, line: r.id, kind: 'box', box: r.box })
-      await openCard($, E.cardFrom([r], { step: step.id, kind: 'step' }))
+      await openCard($, { ...E.cardFrom([r], { step: step.id, kind: 'stepin', stepin: 'decided' }), decided: { line: target.line } })
       return { result: JSON.stringify({ card: [r.box.header], then: `${E.sayNext(r, false)} Their answer says what was decided: then call ${E.DECIDED_TOOL} again with it as "answer" and "line": "${target.line}".` }) }
     }
     const text = r.kind === 'box' ? r.box.question : r.text

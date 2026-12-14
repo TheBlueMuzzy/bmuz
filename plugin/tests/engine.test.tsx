@@ -4557,3 +4557,61 @@ test('F245 / F247: a turn that ends with a reply still unsorted is told to rule 
 // ---- F245 fix pass (review of 70c8574..b72351e) ----
 
 
+
+// ---- F247 task 7: the review's fixes (reviewer 2026-12-14 on 248aac2..036ce49; each test seen red on 036ce49) ----
+test('F247 review fix 7: a box line said while a group card is half answered is refused; the card and its answers stay', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w } = bmuzCardWorld(on)
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: ['t.how', 't.where'] } as any)
+  await typeIn($, '1')
+  const r: any = await $.tool.call({ tool: SAY, line: 't.lock' } as any)
+  expect(refused(r)).toBe(true)
+  expect(why(r)).toMatch(/BMUZ's card \("Where"\) still waits for the creative's answer: no new card goes up until it is answered\. End your turn/)
+  expect(cardOf(w).lines.map((l: any) => l.id)).toEqual(['t.how', 't.where'])
+  expect(cardOf(w).answers[0]).toEqual({ kind: 'pick', labels: ['Keep it'] })
+  // (words with no card are still said)
+  expect(refused(await $.tool.call({ tool: SAY, line: 'define.pitch' } as any))).toBe(false)
+})
+
+test('F247 review fix 7: the ad-hoc card is refused while a card waits — in review, reading their words, or closed with lines left', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w } = bmuzCardWorld(on)
+  const ASKQ = { tool: SAY, ask: [{ question: 'Name?', header: 'Name', hint: 'Type the name' }] }
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: ['t.how', 't.where'] } as any)
+  await typeIn($, '1')
+  await typeIn($, '1')
+  expect(cardOf(w).mode).toBe('review')
+  const r: any = await $.tool.call(ASKQ as any)
+  expect(refused(r)).toBe(true)
+  expect(cardOf(w).lines.map((l: any) => l.id)).toEqual(['t.how', 't.where'])
+  await typeIn($, 'submit')
+  await $.tool.call({ tool: SAY, line: 't.how' } as any)
+  await typeIn($, 'make it about the weather')
+  expect(cardOf(w).mode).toBe('reading')
+  expect(refused(await $.tool.call({ tool: SAY, ruling: 'answer', ask: ASKQ.ask } as any))).toBe(false) // (ruled first: the card is done, the new one may go up)
+  expect(cardOf(w).lines.map((l: any) => l.id)).toEqual(['ask.1'])
+  await typeIn($, 'close')
+  const closed: any = await $.tool.call({ tool: SAY, line: 't.lock' } as any)
+  expect(refused(closed)).toBe(true)
+  expect(why(closed)).toMatch(/they closed it; "bmuz go" brings it back/)
+})
+
+test('F247 review fix 7: "already decided" asked as a card goes over the step\'s half-answered card (a step-in) and gives it back', async ($, on) => {
+  mock.clock(on, { now: 1000 })
+  const { w, prompts } = bmuzCardWorld(on)
+  w.files.SCRIPT += ['', '## any.decided · say · added', 'Noted: {what} is already decided ({answer}). I won\'t ask about it again.', '',
+    '## any.decided.what · box · added', '? What was decided? Tell me in a line and I\'ll write it down.', 'header: Decided', '- Tell me — hint: Type what was decided, in a line', ''].join(String.fromCharCode(10))
+  await start($, true)
+  await $.tool.call({ tool: SAY, line: ['t.how', 't.where'] } as any)
+  await typeIn($, '1')
+  const d: any = await $.tool.call({ tool: 'mcp__bmuz__decided', line: 't.where' } as any)
+  expect(refused(d)).toBe(false)
+  expect(cardOf(w)).toMatchObject({ kind: 'stepin', stepin: 'decided', decided: { line: 't.where' } })
+  expect(cardOf(w).under).toMatchObject({ kind: 'step', i: 1, answers: [{ kind: 'pick', labels: ['Keep it'] }, null] })
+  await typeIn($, 'phones only')
+  expect(prompts[prompts.length - 1]).toMatch(/^phones only/)
+  expect(prompts[prompts.length - 1]).toMatch(/Call mcp__bmuz__decided again with it as "answer" and "line": "t\.where"/)
+  expect(cardOf(w)).toMatchObject({ kind: 'step', i: 1, answers: [{ kind: 'pick', labels: ['Keep it'] }, null] })
+})
